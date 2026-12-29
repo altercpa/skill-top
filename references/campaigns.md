@@ -2,13 +2,18 @@
 
 Full campaign management (CRUD, deep link, pause/resume), tracker integration
 (flow and its statistics), triggered broadcasts, multi-screen welcome flows with
-buttons, CAS protection, group cleanup and media upload.
+buttons, the anti-spam guard, group cleanup and media upload.
 
 Every endpoint on this page requires an active subscription (see [Authentication & conventions](authentication.md#conventions)).
 On an expired subscription the response is `unpaid`; on invalid authentication —
 `key`. The response always comes back with an **HTTP 200** code and an
 `application/json` body; success or failure is reported in the `status` field.
 The common rules live in [Authentication & conventions](authentication.md#conventions).
+
+GET calls that take an `id` parameter (a campaign, screen or button ID) must carry the API
+key in the `Authorization: Bearer` header: the `?id=` form of the key would collide
+with that parameter. POST calls may keep the key in `?id=` and send the resource ID in
+the body.
 
 ---
 
@@ -78,13 +83,13 @@ has been created) the resolved tracker flow URL.
 | `chat_about` | Channel/group description pulled from Telegram (read-only) |
 | `chat_link` | Public chat link (`t.me/<username>` or invite), `""` if unknown (read-only) |
 | `mode` | Welcome type: `0` classic single message, `1` multi-screen flow |
-| `cas_ban` | `1` — kick joiners listed in CAS (see [CAS protection](#camp-cas)) |
+| `cas_ban` | `1` — kick joiners listed in the spammer lists of CAS, LOLS and AlterCPA Ban (see [Anti-spam guard](#camp-cas)) |
 | `auto_accept` | `1` — automatically approve incoming join requests (see [Create campaign](#camp-add)) |
 | `track_organic` | `1` — log organic joins/leaves, `0` — don't |
 | `notify_level` | Lead notifications: `0` off, `1` approve, `2` approve + wait, `3` all statuses |
 | `flow_id` / `flow_url` | Tracker flow bound to the campaign (`0`/`""` until a flow is created) |
 | `created` | Unix creation time (integer seconds) |
-| `counters` | Lifetime counters from the daily rollups; zeros until there is stats data |
+| `counters` | Lifetime totals, today included (cached for up to 5 minutes): `wait` — starts (all attributed leads); `hold`, `approve`, `cancel`, `trash` — leads currently in that status; `org_*` — organic joins and leaves. For figures over a period use the [stats endpoints](leads-stats.md) |
 
 | `status` | Meaning |
 |---|---|
@@ -92,6 +97,7 @@ has been created) the resolved tracker flow URL.
 | `1` | Paused |
 | `2` | Deleted (soft — leads and stats are kept; not shown in the list) |
 | `3` | Sleeping (suspended by the worker on tariff expiry; woken on renewal) |
+| `4` | Under review: not tracking joins. Edit its texts — the review is lifted once they are clean |
 
 ---
 
@@ -201,6 +207,14 @@ is an admin bot and a chat it belongs to.
 | `auto_accept` | | Automatically approve incoming chat join requests. **Disabled** by default; turned on by an explicit truthy value (`1`/`true`/`yes`/`on`). Not tariff-gated |
 | `notify_level` | | Lead notification level: `0` off, `1` approve, `2` approve + wait, `3` all statuses |
 
+Limits: `name` and `button` — up to 128 characters, `link` and each `pb_*` — up to 2048.
+Each `pb_*` must be empty or an `http://` / `https://` URL. A value that breaks these rules
+fails with `func`. Telegram caps the welcome `text` at 4096 characters, or 1024 when media
+is attached; a longer text with media is refused with `caption` (Markdown markers and link
+targets don't count). `{click}` and the other macros work in `text` too. Pass `media_type`
+together with `media`: media without its type is not sent. If the texts are put under
+review, the campaign is still created (`ok`), with `status` `4`.
+
 ```json
 { "status": "ok", "id": 12, "code": "a1b2c3d4" }
 ```
@@ -211,8 +225,13 @@ On creation the chat's title, description and public link are pulled from Telegr
 
 | Error | Meaning |
 |---|---|
-| `func` | `bot` or `chat` equal `0`, or `link` failed validation |
+| `func` | `bot` or `chat` equal `0`, or a field failed validation (see the limits above) |
+| `caption` | `text` is longer than 1024 characters and media is attached |
 | `access` | The bot isn't yours or is deleted |
+| `nochat` | The bot isn't an administrator of `chat` |
+| `held` | A campaign for this chat is frozen by a moderator — contact support |
+| `media` | The media file is no longer available — upload it again |
+| `busy` | More than 20 create calls in a minute |
 | `limit` | The per-tariff campaign limit was reached — [upgrade your tariff](https://docs.altercpa.top/en/guide/billing/) |
 
 ---
@@ -227,6 +246,14 @@ Partial update: only the supplied fields change, the rest stay as they are. Each
 field, including each of the `pb_*`, is edited independently. The bot and chat
 cannot be changed after creation. Changing `media` resets the cached Telegram
 `file_id` (the file is re-uploaded on the next `/start`).
+
+Sending the current `media` value again changes nothing: the delivered picture is kept.
+After the first delivery our copy of the file is deleted and only Telegram's reference
+stays with that campaign, so to attach the same picture elsewhere, upload it again. The
+limits are the same as in [Create campaign](#camp-add). `caption` is returned when the
+change would leave media with a text over 1024 characters; a campaign that is already like
+that can still be edited while its text stays the same, and an older `pb_*` value sent back
+unchanged is accepted.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -253,7 +280,9 @@ cannot be changed after creation. Changing `media` resets the cached Telegram
 
 | Error | Meaning |
 |---|---|
-| `func` | `id` equals `0`, or `link` or your own `media` failed validation |
+| `func` | `id` equals `0`, or `name`, `button`, `link`, `pb_*` or `media` failed validation |
+| `caption` | The result would be media with a text over 1024 characters |
+| `media` | The new media file is no longer available — upload it again |
 | `access` | The campaign isn't yours |
 
 ---
@@ -313,7 +342,7 @@ indicates whether you have a tracker connected (whether a flow can be created vi
 | Error | Meaning |
 |---|---|
 | `func` | `id` equals `0` |
-| `access` | The campaign isn't yours |
+| `access` | The campaign isn't yours, or it can't be switched: it is sleeping or under review, or is already in the requested state |
 
 ---
 
@@ -369,6 +398,7 @@ the classic message.
 |---|---|
 | `func` | `id` equals `0`, or `mode` not supplied |
 | `access` | The campaign isn't yours |
+| `held` | The campaign is under review (`status` `4`) |
 | `screens` | The screens feature isn't enabled on the tariff (only when turning on) — [upgrade your tariff](https://docs.altercpa.top/en/guide/billing/) |
 
 ---
@@ -404,6 +434,7 @@ carries a soft error:
 | `func` | `id` equals `0` |
 | `access` | The campaign isn't yours, or no tracker is connected |
 | `create` | The tracker couldn't create the flow (soft error, `status` = `ok`) |
+| `busy` | Too many requests (limit 30 per minute) |
 
 ---
 
@@ -497,6 +528,7 @@ tracker fails, the response stays `status: ok` with a soft error
 | `func` | `id` equals `0` |
 | `access` | The campaign isn't yours, or no tracker is connected |
 | `stats` | The tracker couldn't return statistics (soft error, `status` = `ok`) |
+| `busy` | Too many requests to the tracker (limit 30 per minute; a recently fetched window is served from cache) |
 
 ---
 
@@ -551,13 +583,16 @@ Saves (upserts) one broadcast block by status. Enabling (`on` = 1) requires the
 Broadcasts feature on your tariff; disabling and editing a
 disabled block are always allowed. Changing `media` resets the cached `file_id`.
 
+The block is replaced as a whole: send every field — omitted ones are cleared, and an
+omitted `on` switches the block off.
+
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Campaign ID |
 | `status` | ✓ | Lead status `0`–`4` (`>4` → `func`) |
 | `on` | | `1` — enable the broadcast (requires the broadcasts feature), otherwise disable |
 | `delay` | | Seconds after entering the status before sending |
-| `text` | | Message text |
+| `text` | | Message text; up to 4096 characters, 1024 with media (checked when enabling) |
 | `media` | | Media ref from [`media/upload`](#media-upload) (must belong to you) |
 | `media_type` | | Media type: `1` photo, `2` video |
 | `button` | | CTA button label |
@@ -570,7 +605,10 @@ disabled block are always allowed. Changing `media` resets the cached `file_id`.
 | Error | Meaning |
 |---|---|
 | `func` | `id` equals `0`, `status` > 4, or `link`/`media` failed validation |
+| `media` | The new media file is no longer available — upload it again |
 | `access` | The campaign isn't yours |
+| `held` | The campaign is under review — a block can't be enabled |
+| `long` | Enabling a block whose text is over the limit (4096 characters, 1024 with media) |
 | `broadcasts` | The broadcasts feature isn't enabled on the tariff (only when enabling) — [upgrade your tariff](https://docs.altercpa.top/en/guide/billing/) |
 
 ---
@@ -597,6 +635,7 @@ the owner via the service bot. The block must be saved beforehand.
 |---|---|
 | `func` | `id` equals `0` or `status` > 4 |
 | `access` | The campaign isn't yours |
+| `busy` | More than 10 previews per minute (shared with [`broadcast/test`](broadcasts.md#broadcast-test)) |
 
 ---
 
@@ -671,6 +710,9 @@ gets `order` 0 (entry). Returns the new screen card.
 | `media_type` | | Media type: `1` photo, `2` video |
 | `columns` | | Buttons per row, clamped to 1–8 (default 1) |
 
+`name` — up to 128 characters. Telegram caps `text` at 4096 characters, or 1024 with media;
+a longer text with media is refused with `caption`.
+
 ```json
 {
   "status": "ok",
@@ -692,6 +734,8 @@ gets `order` 0 (entry). Returns the new screen card.
 | Error | Meaning |
 |---|---|
 | `func` | `camp` equals `0` or `media` failed validation |
+| `caption` | `text` is longer than 1024 characters and media is attached |
+| `media` | The media file is no longer available — upload it again |
 | `access` | The campaign isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff — [upgrade your tariff](https://docs.altercpa.top/en/guide/billing/) |
 | `limit` | The screen limit (`screens_max`) was reached |
@@ -706,6 +750,8 @@ gets `order` 0 (entry). Returns the new screen card.
 
 Partial update of the screen's content: only the supplied fields change. Changing
 `media` resets the cached `file_id`. Requires the screens feature on the tariff.
+
+As with campaigns, repeating the current `media` value keeps the delivered picture.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -723,6 +769,8 @@ Partial update of the screen's content: only the supplied fields change. Changin
 | Error | Meaning |
 |---|---|
 | `func` | `id` equals `0` or `media` failed validation |
+| `caption` | The result would be media with a text over 1024 characters (accepted only if the screen is already like that and the text is unchanged) |
+| `media` | The new media file is no longer available — upload it again |
 | `access` | The screen isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff |
 
@@ -814,7 +862,7 @@ the screens feature.
 | Parameter | Required | Description |
 |---|---|---|
 | `camp` | ✓ | Campaign ID |
-| `order` | ✓ | Comma-separated screen IDs in the desired order, e.g. `5,3,7` |
+| `order` | ✓ | Screen IDs in the desired order: a comma-separated string, e.g. `"5,3,7"`, or a JSON array |
 
 ```json
 { "status": "ok" }
@@ -850,6 +898,7 @@ feature.
 |---|---|
 | `func` | `id` equals `0` |
 | `access` | The screen isn't yours |
+| `busy` | More than 10 screen previews per minute |
 
 ---
 
@@ -866,7 +915,7 @@ card.
 | Parameter | Required | Description |
 |---|---|---|
 | `screen` | ✓ | Screen ID |
-| `label` | | Button label |
+| `label` | ✓ | Button label, up to 128 characters; an empty one is refused (`func`) |
 | `kind` | | `0` URL button (default), `1` navigation to another screen |
 | `link` | | Required when `kind` = 0: a valid URL (`https`/`http`/`tg`/`t.me`/`telegram.me`/`@handle`); forcibly cleared when `kind` = 1 |
 | `target` | | Required when `kind` = 1: `scr_id` of another screen in the same campaign (not this screen); forcibly `0` when `kind` = 0 |
@@ -880,7 +929,7 @@ card.
 
 | Error | Meaning |
 |---|---|
-| `func` | `screen` equals `0` or an invalid `kind`/`link`/`target` combination |
+| `func` | `screen` equals `0`, `label` is empty, or an invalid `kind`/`link`/`target` combination |
 | `access` | The screen isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff |
 | `limit` | The button limit (`screen_buttons_max`) was reached |
@@ -900,7 +949,7 @@ as on add. Requires the screens feature.
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Button ID |
-| `label` | | New button label |
+| `label` | ✓ | New button label; can't be empty |
 | `kind` | | `0` URL button, `1` navigation |
 | `link` | | Required when `kind` = 0 (a valid URL); cleared when `kind` = 1 |
 | `target` | | Required when `kind` = 1 (another screen in the same campaign); when `kind` = 0 → `0` |
@@ -911,7 +960,7 @@ as on add. Requires the screens feature.
 
 | Error | Meaning |
 |---|---|
-| `func` | `id` equals `0` or an invalid `kind`/`link`/`target` combination |
+| `func` | `id` equals `0`, `label` is empty, or an invalid `kind`/`link`/`target` combination |
 | `access` | The button isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff |
 
@@ -953,7 +1002,7 @@ belong to the screen are silently skipped. Requires the screens feature.
 | Parameter | Required | Description |
 |---|---|---|
 | `screen` | ✓ | Screen ID |
-| `order` | ✓ | Comma-separated button IDs in the desired order |
+| `order` | ✓ | Button IDs in the desired order: a comma-separated string or a JSON array |
 
 ```json
 { "status": "ok" }
@@ -969,13 +1018,14 @@ belong to the screen are silently skipped. Requires the screens feature.
 
 <a id="camp-cas"></a>
 
-## CAS protection
+## Anti-spam guard
 
 `POST /api/camp/cas.json`
 
-Turns the campaign's CAS protection on or off — auto-kicking joiners listed in the CAS
-ban list. Turning it on requires the Screens feature on your tariff (the same feature
-as for screens); turning it off is always allowed.
+Turns the campaign's anti-spam guard on or off — auto-kicking joiners listed in the shared
+spammer lists (CAS, LOLS, AlterCPA Ban). Turning it on requires the Screens feature on your tariff (the same feature
+as for screens); turning it off is always allowed. The bot needs the right to ban members
+in the chat.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -1027,6 +1077,9 @@ If there is nobody to check, the job finishes immediately:
 | `func` | `id` equals `0` |
 | `access` | The campaign isn't yours |
 | `running` | A cleanup of this campaign is already running |
+| `held` | The campaign or its bot is frozen by moderation |
+| `nochat` | The bot is no longer an administrator of the campaign's chat |
+| `busy` | More than 20 cleanup starts in a minute |
 
 ---
 
@@ -1070,7 +1123,7 @@ If a job exists:
 |---|---|
 | `state` | `0` running, `1` finished |
 | `total` / `checked` | Total members in the base / already checked |
-| `kicked_cas` | Kicked per the CAS list |
+| `kicked_cas` | Kicked as listed spammers (the field name is historical) |
 | `kicked_dead` | Kicked as deleted/inactive accounts |
 | `failed` | Couldn't be checked |
 | `started` / `finished` | Unix start and finish time (`0` for an unfinished job) |
@@ -1088,14 +1141,21 @@ If a job exists:
 
 `POST /api/media/upload.json`
 
-Uploads an image or video for a campaign welcome message, a screen, a broadcast or a
-mailing. Returns the media ref and type code to save via `camp/add`, `camp/edit`,
+Uploads an image or video for a campaign welcome message, a screen, a triggered message
+or a manual broadcast. Returns the media ref and type code to save via `camp/add`, `camp/edit`,
 `screen/*` and so on.
 
 Send it as `multipart/form-data`, with the file in the `file` field. Accepted formats:
 `jpg`, `jpeg`, `png`, `webp`, `gif` (photo) and `mp4`, `mov`, `webm` (video);
 documents are not accepted. The size is limited (default ~20 MiB). The limit is 20
 uploads per hour per account.
+
+Telegram itself accepts photos up to 10 MB, so compress bigger ones — they won't be
+delivered.
+
+Use one upload per place: after a welcome, screen or triggered message has been delivered
+for the first time, our copy of the file is deleted (only Telegram's reference stays with
+that item), so attaching the same `media` value somewhere else then fails with `media`.
 
 ```json
 { "status": "ok", "media": "17/abc123.jpg", "media_type": 1 }

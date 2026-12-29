@@ -18,6 +18,11 @@ All 23 endpoints use API-key or dashboard-session authentication
 with a lapsed subscription can still manage CRM and **turn it off** per bot in order to
 wind down cleanly.
 
+Calls that take their own `id` (creating or editing a team, operator, template, set or
+event) are POSTs: keep the key in `?id={uid}-{key}` and send the resource `id` in the
+request body, or pass the key in the `Authorization: Bearer` header (see
+[Authentication](authentication.md)).
+
 The CRM feature on your tariff is checked on the server on every mutating action, as
 well as on the "heavy" GETs — statistics and the dialog list. The lightweight lists
 (`bot/list`, `team/list`, `operator/list`, `template/list`, `event/list`) do **not**
@@ -34,8 +39,7 @@ takes priority); lists (`bots`, `sets`) accept a JSON array or a comma-separated
 Cross-cutting error codes: `key` (missing/invalid token — the client logs out),
 `ban` (user blocked), `access` (resource not yours / not found),
 `func` (bad arguments), `db` (database error), `limit` (seat cap reached).
-Codes specific to this page: `crm` (the CRM feature is not on the tariff — the front
-upsells), `inuse` (the team still has operators), `media` (bad media path/type). CRM
+Codes specific to this page: `crm` (the CRM feature is not on the tariff), `inuse` (the team still has operators), `media` (bad media path/type). CRM
 tariffs are described in the [tariffs & billing](billing.md) section.
 
 ---
@@ -76,8 +80,9 @@ by bot id descending. Deleted bots are excluded. Does not require the CRM featur
 
 Toggles per-bot CRM activation for one of your bots. **Enabling** (`crm=1`) requires
 the CRM feature; **disabling** (`crm=0`) is always allowed — it is the "emergency exit"
-for an owner with a lapsed subscription. The change immediately refreshes the bot's
-settings on our backend.
+for an owner with a lapsed subscription. The dashboard hides the CRM section on plans
+without CRM, so this call is also the way to switch CRM off there. The change
+immediately refreshes the bot's settings on our backend.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -147,7 +152,9 @@ Permission flags: `leads_view` (see the lead card), `leads_edit` (edit the lead)
 `POST /api/crm/team.json`
 
 Creates a team (when `id=0`) or changes its name and six permission flags. On edit, a
-permission downgrade applies to the team's operators immediately.
+permission downgrade applies to the team's operators immediately. An edit replaces the
+whole set: an omitted flag becomes `false` and an omitted `name` becomes empty. Taking
+`reply` away returns the dialogs the team's operators hold to the pool.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -181,7 +188,8 @@ On create `id` is the new identifier; on edit it is the `id` you passed in.
 `POST /api/crm/team/del.json`
 
 Deletes the team together with its bot allowlist and template-set shares. **Refuses**
-if the team still has operators — reassign or delete them first.
+if the team still has operators (disabled ones count too) — reassign or delete them
+first.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -208,7 +216,8 @@ if the team still has operators — reassign or delete them first.
 
 Fully replaces the team's bot allowlist with the supplied set. Foreign and deleted
 bots are silently dropped; the response contains the validated, persisted subset (order
-is preserved). An empty/absent list clears the allowlist.
+is preserved). An empty/absent list clears the allowlist. Dialogs the team's operators
+were holding on a removed bot return to the pool.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -304,16 +313,22 @@ feature.
 `POST /api/crm/operator.json`
 
 Creates an operator (when `id=0`) or changes its name, login, team and role flags.
-**On create** a one-time plaintext `token` (64 characters) is returned — it is shown
-once and stored only hashed; the seat limit is enforced atomically. On
-edit the token is not returned. `manage` implies `lead`.
+**On create** the plaintext `token` (64 characters) is returned — only this once, it is
+stored hashed; the seat limit is enforced atomically. On edit the token is not
+returned, and `name`, `login`, `team` and the role flags are all overwritten, so send
+them all. `manage` implies `lead`. Moving an operator to a team that doesn't handle a
+dialog's bot or may not reply returns that dialog to the pool.
+
+The operator's sign-in link is `https://crm.altercpa.top/#oplogin={token}`. It is not
+single-use: it signs the operator in every time until you reset, disable or delete them.
+A signed-in session lasts 30 days.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | | `0`/absent — create; otherwise — edit (the operator must be yours) |
 | `name` | | Display name |
 | `login` | | Login label |
-| `team` | | Team id; if not `0`, must be yours. `0` — no team |
+| `team` | | Team id; if not `0`, must be yours. `0` — no team (such an operator cannot sign in) |
 | `manage` | | Role: management (implies `lead`) |
 | `lead` | | Role: working with leads; forced `true` when `manage` is set |
 
@@ -372,9 +387,9 @@ dialogs to the shared pool and removes their sessions. **Enabling** re-claims a 
 
 `POST /api/crm/operator/reset.json`
 
-Reissues the operator's secret: returns a new one-time plaintext `token`
-(64 characters, shown once), the old access link is invalidated, and all of the
-operator's sessions are removed.
+Reissues the operator's secret: returns a new plaintext `token` (64 characters, shown
+once), the old sign-in link is invalidated, and all of the operator's sessions are
+removed.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -427,7 +442,8 @@ Returns both the sets (`sets`, including the teams each is shared to) and a flat
 of all templates (`templates`, each carrying its own `set`). Sets are ordered by
 set id; templates by set, sort order, and id. Does not require the CRM feature.
 
-`media_type`: `0` none, `1` photo, `2` video, `3` document.
+`media_type`: `0` none, `1` photo, `2` video, `3` document. `status`: `0` active, `4`
+held by content moderation (operators don't get it until its text is edited clean).
 
 | Parameter | Description |
 |---|---|
@@ -446,7 +462,8 @@ set id; templates by set, sort order, and id. Does not require the CRM feature.
       "text": "Здравствуйте! Чем помочь?",
       "media": "",
       "media_type": 0,
-      "sort": 0
+      "sort": 0,
+      "status": 0
     }
   ]
 }
@@ -466,7 +483,9 @@ set id; templates by set, sort order, and id. Does not require the CRM feature.
 
 Creates (when `id=0`) or edits a single canned-reply template: the text and optional
 media, optionally assigned to a set. The media is validated as belonging to you;
-an empty `media` resets `media_type` to `0`.
+an empty `media` resets `media_type` to `0`. An edit replaces all the fields, so send
+the whole template. The text passes content moderation: a flagged template is still
+saved, but gets `status` `4` until you edit it clean.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -475,7 +494,7 @@ an empty `media` resets `media_type` to `0`.
 | `name` | | Template label |
 | `text` | | Reply body |
 | `media` | | Path to your media from [`media/upload`](campaigns.md#media-upload); `""` if none |
-| `media_type` | | `1` photo, `2` video, `3` document (when `media` is set) |
+| `media_type` | | `1` photo or `2` video, as returned by `media/upload` (which accepts images and video only) |
 | `sort` | | Order within the set |
 
 ```json
@@ -621,7 +640,12 @@ this list does not require the CRM feature.
 Creates (when `id=0`) or edits a custom-event definition. A custom event is a
 **postback**, so `url` is mandatory (otherwise `func`). On create, bot ownership is
 checked; `bot` is **immutable** on edit. You can disable it via either `disabled` or
-`status=1`.
+`status=1`. An edit replaces name, description, URL, order and state — omit both
+`disabled` and `status` and the event is enabled again.
+
+When an operator fires it, `url` is filled with `{click}`, `{campaign}`, `{lead}`,
+`{user}`, `{subscriber}` and `{username}` (`{status}`, `{chat}` and `{time}` come out
+empty) and sent through the postback queue, at most once per lead.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -629,7 +653,7 @@ checked; `bot` is **immutable** on edit. You can disable it via either `disabled
 | `bot` | ✓ | Bot id (used/checked only on create; immutable on edit) |
 | `name` | | Event label shown to operators |
 | `desc` | | Description |
-| `url` | ✓ | Postback URL template; empty → `func` |
+| `url` | ✓ | Postback URL template (`http://` or `https://`, up to 2048 characters); empty or invalid → `func` |
 | `sort` | | Order |
 | `disabled` | | If truthy → `status=1` (disabled) |
 | `status` | | Alternative: `status=1` also disables |
@@ -643,7 +667,7 @@ On create `id` is the new identifier; on edit it is the `id` you passed in.
 | Error | Meaning |
 |---|---|
 | `crm` | The CRM feature is not on the tariff |
-| `func` | Empty `url` |
+| `func` | `url` is empty or not a valid `http(s)` URL |
 | `access` | Bot not yours (on create), or editing an event that is not yours |
 | `db` | Database error |
 
@@ -731,8 +755,9 @@ unanswered inbound message (by the same "awaiting reply" logic, not by unread).
 
 `GET /api/crm/dialog/list.json`
 
-Read-only: a list of the account's open dialogs, newest first, paged by the `before`
-cursor (the dialog cursor). Message bodies are not returned (oversight, not chat).
+Read-only: a list of the account's open dialogs, newest first, paged by the pair
+`before` + `before_id` (the last row's `last_id` and `id`). Message bodies are not
+returned (oversight, not chat).
 Page size is 50; `more=true` when the page is full.
 
 `operator`: `0` — the dialog is in the pool (in which case `operator_name` is empty).
@@ -742,7 +767,8 @@ time of the last inbound (subscriber) and last operator reply (`0` — never ans
 
 | Parameter | Required | Description |
 |---|---|---|
-| `before` | | The dialog cursor: returns dialogs with `last_id` less than the given value. `0`/absent — first page |
+| `before` | | The last row's `last_id`. `0`/absent together with `before_id` — first page |
+| `before_id` | | The last row's `id`. Send it with `before`: dialogs that have no message yet all share `last_id = 0`, and the id tells them apart. Without it the page is cut by `last_id` alone |
 | `filter` | | Status filter (applied server-side across the whole account): `pending` — awaiting reply; `unclaimed` — in the pool, no operator; `assigned` — claimed by an operator |
 | `bot` | | Restrict to a single bot (its ID) |
 
@@ -799,5 +825,5 @@ Reassigns a dialog to one of your operators, or force-returns it to the shared p
 | Error | Meaning |
 |---|---|
 | `crm` | The CRM feature is not on the tariff |
-| `access` | Dialog not yours / not found, or the target operator is not yours |
+| `access` | Dialog not yours / not found, or the target operator is not yours, is disabled, or their team doesn't handle the dialog's bot or may not reply |
 | `db` | Database error |

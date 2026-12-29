@@ -3,12 +3,14 @@
 View and export leads, read the raw chat activity journal, and fetch aggregated
 statistics.
 
-Every endpoint on this page requires an active, paid subscription. If the
-subscription has lapsed and the grace period is over, they return the `unpaid`
+Every endpoint on this page requires an active subscription (a free-plan period
+counts). If it has lapsed and the grace period is over, they return the `unpaid`
 error. Beyond that, any of them can return the system errors `key`, `ban`, and
 `db`; these are described in the
 [Authentication & conventions](authentication.md#errors) section.
-Endpoint-specific errors are listed in the tables below.
+Endpoint-specific errors are listed in the tables below. The statistics endpoints
+(`stats/*`) also share a limit of 60 requests per minute per account; beyond it they
+return `busy`.
 
 ---
 
@@ -114,8 +116,9 @@ user switch between statuses.
 
 The `total` and `counts` fields sit at the top level of the response (not inside
 a nested `data` object). `counts` is a map where the key is the lead status code
-as a string and the value is the number of leads in that status. `total` is the
-sum across all statuses.
+as a string and the value is the number of leads in that status. Only statuses
+that have leads are listed — a missing key means zero. `total` is the sum across
+all statuses.
 
 ---
 
@@ -156,6 +159,10 @@ created,status,subscriber,username,campaign,bot,click,started,joined,left
   yet.
 - `campaign` — the campaign name (if it is empty — its code, otherwise `#<id>`).
 - `bot` — the bot's username (if it is empty — `#<id>`).
+
+Against spreadsheet formulas, `username`, `campaign`, `bot` and `click` get a leading
+apostrophe `'` where the value (or a part of it after a `;`) starts with `=`, `+`, `-` or
+`@`. Strip it before comparing with the JSON list.
 
 If the request fails before the file starts streaming, an ordinary JSON error
 response is returned (for example, `db`). Once the CSV header has been sent the
@@ -246,6 +253,8 @@ time,subscriber,username,action,type
 - `time` — the event time in UTC in the `YYYY-MM-DD HH:MM:SS` format.
 - `action` — the word label (`join`, `leave`, `ban`, `request`).
 - `type` — `paid` if the entry is tied to a lead, otherwise `organic`.
+- `username` gets the same leading apostrophe as in the
+  [lead export](leads-stats.md#leads-export) where it could run as a formula.
 
 Error behaviour matches the [lead export](leads-stats.md#leads-export): a
 failure before streaming starts returns a JSON error (`func`/`access`/`db`), while
@@ -275,6 +284,11 @@ minutes, so the figures refresh with a small delay.
 | `campaign` | Filter by a single campaign (omit for account-wide statistics). If a campaign is specified but does not belong to the account — the `access` error |
 | `from` | Start of the period, Unix time in seconds (default — midnight 29 days ago; the window covers the last 30 days, including today) |
 | `to` | End of the period, Unix time in seconds (default — the current moment) |
+
+**Period rules** (all `stats/*` endpoints): the window is rounded to whole days in
+UTC (`from` down to midnight, `to` up to the end of its day; a window ending today
+runs up to now). `to` cannot be in the future, and neither bound may reach further
+back than 400 days — out-of-range values are trimmed.
 
 ```json
 {
@@ -313,6 +327,7 @@ The derived fields:
 | Error | Meaning |
 |---|---|
 | `access` | A campaign is specified but does not belong to the current account |
+| `busy` | Statistics rate limit exceeded |
 
 ---
 
@@ -351,6 +366,7 @@ current status) and cached for a few minutes.
 | Error | Meaning |
 |---|---|
 | `access` | A campaign is specified but does not belong to the current account |
+| `busy` | Statistics rate limit exceeded |
 
 ---
 
@@ -399,7 +415,13 @@ then ID ascending, and truncated to `limit`. For each campaign: `wait`, `hold`,
 `approve`, `cancel`, `trash` are the lead-status counters; `starts` is their sum;
 `cr` is the conversion rate as a fraction between 0 and 1 (`approve / starts`),
 as in the summary. There is no separate campaign filter here — the ranking is
-built across all non-deleted campaigns of the account.
+built across all non-deleted campaigns of the account, and only campaigns with at
+least one lead in the period are listed.
+
+| Error | Meaning |
+|---|---|
+| `busy` | Statistics rate limit exceeded |
+| `db` | Database error |
 
 ---
 
@@ -411,7 +433,9 @@ built across all non-deleted campaigns of the account.
 
 The grouped statistics table — the "Statistics" screen in the dashboard. It counts
 launches and leads by status (from current data, leads by their current status) plus
-chat activity (joins, leaves, bans), grouped by the chosen dimension.
+chat activity (joins, leaves, bans), grouped by the chosen dimension. Unlike the top
+campaigns ranking, it includes deleted campaigns; activity is counted in the chats of
+your campaigns.
 
 | Parameter | Description |
 |---|---|
@@ -482,6 +506,7 @@ all rows (its `key`/`label` are empty).
 
 | Error | Meaning |
 |---|---|
+| `busy` | Statistics rate limit exceeded |
 | `db` | Database error |
 
 ---
@@ -500,8 +525,11 @@ CSV file. The response is `text/csv; charset=utf-8` with a UTF-8 BOM and a
 The first column is the grouping dimension (`date`, `campaign`, or `bot`; for the
 campaign grouping a `code` column is added), then
 `total,valid,wait,hold,approve,cancel,trash,cr,validity,joins,leaves,bans`. The last
-row is a `total` row with the sums across all groups.
+row is a `total` row with the sums across all groups. A campaign or bot name that could
+run as a spreadsheet formula gets a leading apostrophe, as in the
+[lead export](leads-stats.md#leads-export).
 
 | Error | Meaning |
 |---|---|
+| `busy` | Statistics rate limit exceeded |
 | `db` | Database error |

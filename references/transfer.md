@@ -4,8 +4,8 @@ Hand over a bot (with all of its campaigns) or a single campaign to another
 account — in one atomic operation. See also: [Transfer guide](https://docs.altercpa.top/en/guide/transfer/).
 
 All requests are authenticated (your API key). The `token`
-and `resolve` endpoints work on any plan; `bot` and `camp` require the sender
-themselves to have an active paid subscription. Every response is HTTP 200 with an
+and `resolve` endpoints work on any plan; `bot`, `camp`, `targets` and `move` require
+your own subscription to be active (a free-plan period counts). Every response is HTTP 200 with an
 `application/json` body; success or failure is determined by the `status` field,
 not by the HTTP code.
 
@@ -15,7 +15,7 @@ not by the HTTP code.
 
 ## How the transfer works
 
-The transfer uses a **transfer token** — a 32-character alphanumeric code held by
+The transfer uses a **transfer token** — a 32-character hexadecimal code held by
 each user, separate from the API key. It identifies the recipient without revealing
 their Telegram ID or username. The sender obtains the recipient's transfer token
 out of band (for example, via direct message), checks it with
@@ -24,13 +24,12 @@ and then calls the transfer endpoint.
 
 **Acceptance conditions** are checked before any data is moved:
 
-- The recipient must have a **paid** subscription on record — a free / never-paid account cannot receive bots or campaigns (it is rejected with `unpaid`).
+- The recipient must have an **active** subscription at the moment of the transfer — any plan, a free one included, as long as its period has not expired (otherwise `unpaid`).
 - The recipient must have **enough free campaign slots** for the campaigns being
   transferred.
 
-In addition, the **sender** themselves must be on an active paid subscription: the
-`bot` and `camp` endpoints are behind a paid gate and will return an `unpaid` error
-before they run if the sender's subscription is inactive.
+In addition, the **sender** must have an active subscription too: the `bot` and
+`camp` endpoints return `unpaid` before they run if it has lapsed.
 
 **The fate of leads** is controlled by the `leads` parameter, which is **optional**
 and defaults to `0`:
@@ -41,14 +40,24 @@ and defaults to `0`:
   transferred campaigns and their related records are **permanently deleted**. To
   keep the leads, you must pass `leads=1` explicitly.
 
-All write operations run inside a single database transaction.
+**Postbacks** are controlled by the optional `keep_postbacks` parameter. By default they
+are cleared and the recipient's global postbacks apply to the campaigns; custom events
+that move with a bot stay but are disabled until the recipient sets their URLs and enables them. With
+`true` the recipient sees your postback URLs, including any token in them. Postbacks already
+queued for leads you hand over (`leads=1`) still go to their original URLs. The tracker flow
+is never transferred.
 
-**CRM on transfer.** If the transferred bot has CRM enabled, its dialogs and custom
+All write operations run inside a single database transaction. Messages still
+queued for sending to the moved leads are dropped in either case.
+
+**CRM on transfer.** If the transferred bot has CRM enabled, its dialogs and logged
 events follow the same `leads` choice (moved to the recipient or deleted) and are
-**detached from your operators**; the bot is removed from your teams (your operators
-lose access at once) and CRM mode is switched off on it — the recipient re-enables it.
-When transferring a **single campaign**, dialogs stay with the previous bot (which
-stays with you) — only the lead-tied events move.
+**detached from your operators**; custom event definitions always move with the bot
+(their postback URLs only with `keep_postbacks=true`).
+The bot is removed from your teams (your operators lose access at once) and CRM mode
+is switched off on it — the recipient re-enables it. When transferring a **single
+campaign**, dialogs stay with the previous bot (which stays with you); with `leads=0`
+the events tied to the deleted leads are removed as well.
 
 ---
 
@@ -63,7 +72,7 @@ created and stored on first access. Share it with whoever wants to hand a bot or
 campaign over to you.
 
 ```json
-{ "status": "ok", "token": "Hk3mP9qL2xVnT7wRcZ8aBdFgJ4sYuE6H" }
+{ "status": "ok", "token": "YOUR_TRANSFER_TOKEN" }
 ```
 
 | Error | Meaning |
@@ -83,7 +92,7 @@ immediately — any transfer a sender initiated with the old token will fail wit
 `notfound` error.
 
 ```json
-{ "status": "ok", "token": "Qz5tNb1cW8yMr3kHdLpX7vJ2aFgUeS9o" }
+{ "status": "ok", "token": "NEW_TRANSFER_TOKEN" }
 ```
 
 | Error | Meaning |
@@ -116,22 +125,24 @@ possible.
 }
 ```
 
-`name` is the recipient account's display name. `paid` reflects whether the
-recipient has a paid subscription on record — it is
-**not** a live active-window check, so a once-paid account whose window has since
-lapsed still reports `true`; it is `false` only for a free / never-paid account.
-`slots` is the number of free campaign slots:
+`name` is the recipient account's display name. `paid` tells whether the recipient's
+subscription is active **right now** (any plan, a free one included): it is `false`
+once the period has expired. `slots` is the number of free campaign slots:
 
 | `slots` value | Meaning |
 |---|---|
-| `-1` | Unlimited plan (recipient has a paid subscription on record) |
-| `0` | No free slots: either a free / never-paid account (`paid: false`), or a limited plan that is already full |
+| `-1` | Unlimited plan |
+| `0` | No free slots: the subscription is not active (`paid: false`), or the plan is already full |
 | `> 0` | Plan limit minus the recipient's number of non-deleted campaigns |
+
+An account that is over its limit (after a downgrade, say) reports `0`, so `-1` always
+means unlimited; the transfer itself always enforces the limit.
 
 | Error | Meaning |
 |---|---|
 | `func` | The `token` parameter was not passed or is empty |
 | `notfound` | No account found with this transfer token |
+| `self` | This is your own transfer token |
 | `db` | Database error during the lookup |
 
 ---
@@ -151,6 +162,7 @@ history follows the bot to its new owner.
 | `bot` | ✓ | Bot ID (you must own it) |
 | `token` | ✓ | The recipient's transfer token |
 | `leads` | | `1` — re-attribute leads to the recipient; `0` (default) — delete them permanently |
+| `keep_postbacks` | | `true`: keep the own postbacks of the campaigns and of the bot's custom events; `false` (default): clear them |
 
 ```json
 { "status": "ok" }
@@ -162,9 +174,10 @@ history follows the bot to its new owner.
 | `self` | This is your own transfer token — you can't transfer to yourself |
 | `access` | You are not the owner of this bot |
 | `notfound` | The transfer token does not match any account |
-| `unpaid` | The sender's subscription is inactive, or the recipient is a free / never-paid account |
+| `unpaid` | Your subscription is inactive, or the recipient has no active subscription |
 | `limit` | The recipient does not have enough free slots for the transferred campaigns |
-| `held` | The bot or any of its campaigns is frozen by moderation |
+| `held` | The bot or one of its campaigns is frozen by moderation, or your account is under moderation review |
+| `busy` | The bot or a campaign changed meanwhile — retry |
 | `db` | Database or transaction error |
 
 ---
@@ -179,21 +192,26 @@ Transfers a single campaign to the recipient. The recipient must have an active 
 that is an administrator of the campaign's chat — a suitable bot is picked
 automatically and becomes the campaign's new bot.
 
-If the recipient's selected bot differs from the previous bot, the welcome media is
-**re-uploaded** to the new bot (a Telegram file_id is bound to a bot): the media is
-briefly sent to the campaign's chat and immediately deleted — a short message flash
-may appear in the channel. If the re-upload fails, it does not abort the transfer:
-the media is cleared, and the new owner will need to upload it again.
+A sent picture exists only inside the old bot, so before the campaign changes bots we
+download its pictures (welcome, screens, follow-up messages) through the old bot; the new
+bot uploads them on its first send. Nothing is posted to the channel. If Telegram says for
+certain that the old bot can't hand a picture out, the call fails with `media_lost` and
+nothing changes: retry later, or repeat it with `drop_media=1` to transfer without those
+pictures.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `camp` | ✓ | Campaign ID (you must own it) |
 | `token` | ✓ | The recipient's transfer token |
 | `leads` | | `1` — re-attribute leads (and rebind them to the new bot); `0` (default) — delete them permanently |
+| `keep_postbacks` | | `true`: keep the campaign's own postbacks; `false` (default): clear them |
+| `drop_media` | | `1` — go on even if some pictures can no longer be copied |
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "media_lost": false }
 ```
+
+`media_lost` is `true` only when `drop_media=1` really left pictures behind.
 
 | Error | Meaning |
 |---|---|
@@ -201,10 +219,12 @@ the media is cleared, and the new owner will need to upload it again.
 | `self` | This is your own transfer token — you can't transfer to yourself |
 | `access` | You are not the owner of this campaign |
 | `notfound` | The transfer token does not match any account |
-| `unpaid` | The sender's subscription is inactive, or the recipient is a free / never-paid account |
+| `unpaid` | Your subscription is inactive, or the recipient has no active subscription |
 | `limit` | The recipient has no free slot for the campaign |
 | `nobot` | The recipient has no active bot that is an administrator of this campaign's chat |
-| `held` | The campaign is frozen by moderation |
+| `held` | The campaign or its bot is frozen by moderation, or your account is under moderation review |
+| `media_lost` | Some pictures can't be copied from the old bot; nothing changed |
+| `busy` | More than 10 campaign transfers/moves per minute, the media couldn't be copied just now, or the campaign changed meanwhile — retry shortly |
 | `db` | Database or transaction error |
 
 ---
@@ -222,9 +242,10 @@ always kept** (the `leads` parameter is not used here).
 In one transaction the following move to the new bot: the campaign itself, the chat's
 organic journal history, the CRM dialogs of the campaign's subscribers (for operator
 chat to keep working, the new bot must be in the operator's team) and any in-flight
-group cleanup. The welcome media is re-uploaded via the **previous** bot (this works
-even if it merely lost group admin); if the previous bot is unreachable the move still
-succeeds and the media is cleared (`media_lost: true` — re-upload it). A campaign (or
+group cleanup. Pictures are downloaded through the **previous** bot (this works even if
+it merely lost group admin) and the new bot uploads them on its first send; if the
+previous bot can no longer hand them out, the move fails with `media_lost` until you
+retry with `drop_media=1`. Messages still queued for sending are dropped. A campaign (or
 its bot) frozen by moderation is not eligible for the move.
 
 ---
@@ -257,6 +278,7 @@ destinations for the move.
 |---|---|
 | `func` | `camp` equals `0` |
 | `access` | The campaign isn't yours |
+| `busy` | More than 20 requests per minute |
 | `db` | Database error |
 
 ---
@@ -274,12 +296,13 @@ Re-points the campaign to the specified bot of yours (one of the
 |---|---|---|
 | `camp` | ✓ | Campaign ID (you must own it) |
 | `bot` | ✓ | The ID of your active bot that administers the campaign's chat, different from the current one |
+| `drop_media` | | `1` — go on even if some pictures can no longer be copied |
 
 ```json
 { "status": "ok", "media_lost": false }
 ```
 
-`media_lost` is `true` if the welcome media couldn't be moved (re-upload it).
+`media_lost` is `true` only when `drop_media=1` really left pictures behind.
 
 | Error | Meaning |
 |---|---|
@@ -287,4 +310,6 @@ Re-points the campaign to the specified bot of yours (one of the
 | `access` | The campaign isn't yours |
 | `held` | The campaign or its current bot is frozen by moderation |
 | `notadmin` | The target bot is not an active administrator of the chat |
+| `media_lost` | Some pictures can't be copied from the previous bot; nothing changed |
+| `busy` | More than 10 campaign transfers/moves per minute, the media couldn't be copied just now, or the campaign changed meanwhile — retry shortly |
 | `db` | Database or transaction error |

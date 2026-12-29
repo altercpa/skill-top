@@ -26,7 +26,7 @@ writes calls with the right endpoints, parameters and error handling instead of 
 |---|---|
 | **Profile and tracker** | account data, API key rotation, global postback templates, notifications and language, connecting the AlterCPA Lite tracker |
 | **Bots** | connect and disconnect Telegram bots, bot profile and avatar, chats where the bot is an administrator, the default campaign |
-| **Campaigns, screens, media** | campaign CRUD, deep links, pause and resume, tracker flows, welcome screens with buttons, media upload, CAS protection, group cleanup |
+| **Campaigns, screens, media** | campaign CRUD, deep links, pause and resume, tracker flows, welcome screens with buttons, media upload, the anti-spam guard, group cleanup |
 | **Broadcasts** | triggered follow-ups per lead status; manual bulk broadcasts: create, start, pause, resume, cancel |
 | **CRM: teams and operators** | teams, operators, canned replies, custom events, CRM statistics, dialog oversight |
 | **Leads, journal, stats** | leads and per-status counts, chat activity journal, summary and grouped statistics, CSV exports |

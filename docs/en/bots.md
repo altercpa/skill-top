@@ -4,9 +4,14 @@ Connecting and managing the Telegram bots that greet subscribers and track joins
 to your chats, plus editing the bot profile (name, description, avatar).
 
 Every endpoint in this section requires authentication with your API key
-(see [Profile and API key](profile.md#profile-apikey)) **and an active paid
-subscription**. Without a subscription the request returns the `unpaid` error; with a
+(see [Profile and API key](profile.md#profile-apikey)) **and an active
+subscription** (a free-plan period counts). Without a subscription the request returns the `unpaid` error; with a
 missing or invalid key — `key`; for a banned account — `ban`.
+
+GET calls that take an `id` parameter (the bot ID) must carry the API key in the
+`Authorization: Bearer` header: the `?id=` form of the key would collide with that
+parameter. POST calls may keep the key in `?id=` and send the bot ID in the body (see
+[Authentication](authentication.md#api-key)).
 
 Every response is HTTP 200 with `Content-Type: application/json`. Success or failure
 is signalled by the `status` field in the body, not by the HTTP code. An error always
@@ -55,6 +60,7 @@ used instead).
 | `1` | Disabled |
 | `2` | Token invalid |
 | `4` | Sleep (paused because the subscription lapsed; resumes on renewal) |
+| `5` | Under review: the bot isn't serving (see [Connect a bot](#bots-add)) |
 
 | Error | Meaning |
 |---|---|
@@ -82,13 +88,18 @@ Connects a bot by its BotFather token. The token is validated via the Telegram A
     "id": 7,
     "tg": 7123456789,
     "username": "mytrackbot",
-    "name": "My Tracking Bot"
+    "name": "My Tracking Bot",
+    "status": 0,
+    "created": 0,
+    "default_campaign": 0
   }
 }
 ```
 
-The meaningful fields in the response are `id`, `tg`, `username` and `name`; the
-`status` and `created` fields are not populated here.
+`created` is not filled in this response (`0`). `status` is normally `0`; `5` means
+the bot was saved but put under review and doesn't greet subscribers. Clean up its
+name and description in Telegram, then connect it again with the same token — the
+review is lifted once the texts are clean.
 
 **Recovery on re-adding:** if you previously disconnected this bot and add the same
 token again, the existing record is reactivated (status becomes active) — no duplicate
@@ -101,6 +112,7 @@ account is rejected.
 | `exists` | This Telegram bot is already connected to another account |
 | `webhook` | Token is valid, but webhook registration failed (the new record is rolled back) |
 | `func` | Internal error (token encryption or client construction) |
+| `busy` | More than 20 connection attempts per minute |
 | `db` | Database error |
 
 ---
@@ -112,8 +124,9 @@ account is rejected.
 `GET /api/bots/chats.json`
 
 Returns the chats where the bot is an administrator (read from our backend's cache),
-**excluding** chats already occupied by one of your live campaigns (each chat can be
-used in only one campaign). It is used as the selection list when creating a campaign.
+**excluding** chats already occupied by one of your live campaigns (one chat — one
+campaign). It is used as the selection list when creating a campaign: always take the
+chat from here, the API itself doesn't refuse a second campaign on the same chat.
 An empty list is normal (the bot was just added, isn't an admin anywhere, or all its
 chats are already taken).
 
@@ -263,6 +276,7 @@ source of truth.
 |---|---|
 | `func` | Bot ID not provided/zero or internal error (token decryption) |
 | `access` | Bot not found or does not belong to your account |
+| `busy` | More than 30 requests per minute |
 | `db` | Database error |
 | `tg` | One of the Bot API requests failed |
 
@@ -282,9 +296,14 @@ change immediately.
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Bot ID |
-| `name` | | Bot name. Sent to Telegram as-is (including an empty string) and mirrored to the bots list |
+| `name` | | Bot name. Sent to Telegram as-is and mirrored to the bots list |
 | `description` | | Full bot description |
 | `short_description` | | Short description (the "about" text) |
+
+All three texts are applied on every call, so send all of them: a field you leave out
+counts as empty and is cleared in Telegram (read the current values with
+[Bot profile](#bots-profile) first). If the new texts are put under review, the call
+still returns `ok` and the bot switches to status `5` in the [bots list](#bots-list).
 
 ```json
 { "status": "ok" }
@@ -294,6 +313,7 @@ change immediately.
 |---|---|
 | `func` | Bot ID not provided/zero or internal error (token decryption) |
 | `access` | Bot not found or does not belong to your account |
+| `busy` | More than 20 saves per minute |
 | `db` | Database error |
 | `tg` | One of the Bot API requests failed |
 
@@ -307,12 +327,14 @@ change immediately.
 
 Accepts an image as part of a multipart form (the `file` field) and sets it as the
 bot's profile photo via Telegram (`setMyProfilePhoto`). The file is passed straight to
-Telegram and stored nowhere. JPEG, PNG or WEBP up to 5 MiB are allowed. The request is
-sent as `multipart/form-data`.
+Telegram and stored nowhere. The limit is 5 MiB. Send a JPEG: the file is not converted
+on the way, and Telegram specifies JPG for static profile photos (other formats may
+come back as `tg`). The request is sent as `multipart/form-data`. Up to 20 photo
+uploads per hour per account.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `file` | ✓ | Image file (JPEG/PNG/WEBP, up to 5 MiB) |
+| `file` | ✓ | Image file (JPEG, up to 5 MiB) |
 | `id` | ✓ | Bot ID (form field) |
 
 ```json
@@ -321,6 +343,7 @@ sent as `multipart/form-data`.
 
 | Error | Meaning |
 |---|---|
+| `busy` | More than 20 photo uploads in an hour |
 | `size` | Could not parse the form or the body size exceeds 5 MiB |
 | `func` | Bot ID not provided/zero, the `file` part is missing, or an internal error |
 | `access` | Bot not found or does not belong to your account |

@@ -30,7 +30,7 @@ postback URL templates, and notification settings.
   "login": "johndoe",
   "name": "John Doe",
   "lang": "en",
-  "api_key": "d3adb33fcafe1234567890abcdef0123456789ab",
+  "api_key": "YOUR_API_KEY",
   "created": 1751328000,
   "paid_until": 1782950400,
   "active": true,
@@ -62,8 +62,9 @@ postback URL templates, and notification settings.
 }
 ```
 
-`created` and `paid_until` are Unix time (`0` if there were no payments). `active` is
-`true` when the subscription is paid and not yet expired.
+`created` is the registration time and `paid_until` the end of the current subscription
+window, both Unix time (`paid_until` is `0` if no plan was ever activated). `active` is
+`true` while that window — paid or free plan — has not expired.
 
 In the `tariff` object: `campaigns` is the campaign limit (`-1` means unlimited),
 `broadcasts` — whether broadcasts are available, `broadcasts_day` — the daily limit on
@@ -91,11 +92,11 @@ Generates a new eternal public API key. The old key stops working immediately. N
 request body is required.
 
 ```json
-{ "status": "ok", "api_key": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c" }
+{ "status": "ok", "api_key": "NEW_API_KEY" }
 ```
 
 The `api_key` field contains the bare 40-character token (without the `{user_id}-`
-prefix). For authentication you prepend your ID: `42-9f8e7d6c…`.
+prefix). For authentication you prepend your ID: `42-NEW_API_KEY`.
 
 | Error | Meaning |
 |---|---|
@@ -112,7 +113,8 @@ prefix). For authentication you prepend your ID: `42-9f8e7d6c…`.
 Sets the five global postback URL templates that campaigns use by default. **Partial
 update** — only the supplied fields are written; an omitted field is left unchanged.
 Pass an empty string to clear a template. If no field is supplied, this is a safe no-op
-that returns `{"status":"ok"}`.
+that returns `{"status":"ok"}`. Each template must be empty or an `http://` / `https://`
+URL of up to 2048 characters; one bad template refuses the whole call.
 
 | Parameter | Description |
 |---|---|
@@ -130,6 +132,7 @@ The available `{macros}` for templates are described in [Tracker integration](ht
 
 | Error | Meaning |
 |---|---|
+| `func` | A template is not an `http://` / `https://` URL, or is longer than 2048 characters |
 | `db` | Database error while updating the templates |
 
 ---
@@ -223,7 +226,7 @@ templates are **kept** and continue to fire until you edit or clear them manuall
 
 | Parameter | Required | Description |
 |---|---|---|
-| `domain` | ✓ | The tracker domain, e.g. `www.altercpa.red`. Trailing `/` are trimmed. Must not contain `/`, `?` or `#` (otherwise `func`). An empty string means disconnect. |
+| `domain` | ✓ | The tracker domain, e.g. `www.altercpa.red` — just the host, without `https://`. Trailing `/` are trimmed. Must not contain `/`, `?` or `#` (otherwise `func`). An empty string means disconnect. |
 | `key` | | The tracker API key (format `{user_id}-{user_api}` on the tracker side). Required when connecting (non-empty domain); an empty key with a non-empty domain is a `func` error. |
 
 Connect succeeded:

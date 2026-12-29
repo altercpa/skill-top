@@ -24,7 +24,7 @@ seconds (`0` when unset), not date strings.
 Returns all active tariffs in the order set by the administrator. Each card is
 annotated with a charge preview (proration): how many days buying this particular
 tariff right now would grant, taking the remainder of the current subscription into
-account.
+account. The example below is shortened — the real response lists every plan on sale.
 
 ```json
 {
@@ -154,17 +154,19 @@ After payment, the subscription is extended automatically once the gateway confi
 the payment. Payment can also be confirmed via [pay/check](billing.md#pay-check)
 when the user returns from the payment page — both paths are idempotent.
 
-**Stacking.** Paid tariffs are extended from the current expiry date, not from today:
-on an early renewal or a switch, the remainder is recalculated into days of the new
-tariff (see the `get_days`/`credit_days` fields). A free tariff, however, is set from
-today and does not stack, so it would override a still-running paid period — that
-switch is blocked (error `active`, see below).
+**Stacking.** Renewing the same paid plan adds the new term on top of the current
+expiry date. Switching to another paid plan counts from today: the new term plus the
+value of your unused paid time, converted into days of the new plan (see the
+`get_days`/`credit_days` fields). Time left on a free plan is not carried over. A free
+tariff is set from today and does not stack, so it would override a still-running paid
+period — that switch is blocked (error `active`, see below).
 
 | Error | Meaning |
 |---|---|
 | `func` | The `tariff` parameter is missing, equals `0`, or points to a non-existent/hidden tariff |
 | `busy` | Invoice-creation limit exceeded (no more than 20 per 60 seconds per user) |
 | `active` | An attempt to take a **free** tariff while a running paid plan has more than 5 days left. Paid renewals/switches are not blocked by this rule |
+| `quarantine` | The free tariff is not available to this account while it is under moderation review |
 | `pay` | Failed to create the invoice in AffiCat Pay (the dangling invoice is marked failed) |
 | `db` | Database error |
 
@@ -199,6 +201,7 @@ form.
 | `busy` | Invoice-creation limit exceeded (shared with [tariff/buy](billing.md#tariff-buy): 20 per 60 seconds) |
 | `access` | Payment not found or belongs to another user |
 | `status` | The payment is no longer pending (paid, cancelled or refunded) — there is nothing to resume |
+| `price` | The plan's price has changed (or the plan was withdrawn) since the invoice was created — start a new purchase with [tariff/buy](billing.md#tariff-buy) |
 | `pay` | Failed to reopen the invoice in AffiCat Pay |
 | `db` | Database error |
 
@@ -211,8 +214,10 @@ form.
 `POST /api/pay/cancel`
 
 Marks your own pending payment as failed (status `2`) — the "Cancel" action for an
-abandoned invoice on the billing screen. A failed invoice can no longer be turned into
-a paid one, so a late postback on a cancelled invoice is safely ignored.
+abandoned invoice on the billing screen. Before cancelling, the service asks AffiCat
+about the invoice: if it turns out to be paid already, the payment is accepted instead
+and the response carries `"paid": true`. A cancelled invoice is never turned into a
+paid one later — if money still arrives for it, contact support.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -225,10 +230,22 @@ a paid one, so a late postback on a cancelled invoice is safely ignored.
 }
 ```
 
+The invoice had been paid after all, so it was accepted rather than cancelled:
+
+```json
+{
+  "status": "ok",
+  "pay_id": 55,
+  "paid": true
+}
+```
+
 | Error | Meaning |
 |---|---|
 | `func` | The `uid` parameter is missing or equals `0` |
 | `access` | Payment not found, belongs to another user, or is no longer pending |
+| `busy` | More than 20 cancellations per 60 seconds |
+| `pay` | AffiCat reports the invoice paid, but it could not be applied — contact support |
 | `db` | Database error |
 
 ---
@@ -261,7 +278,8 @@ and idempotent with the push postback.
 |---|---|
 | `func` | The `uid` parameter is missing or equals `0` |
 | `access` | Payment not found or belongs to another user |
-| `pay` | Failed to query AffiCat for the invoice status |
+| `busy` | More than 60 status checks per 60 seconds (checks of an already paid payment do not count) |
+| `pay` | Failed to query AffiCat for the invoice status, or the invoice is paid but could not be applied (contact support) |
 | `db` | Database error |
 
 ---

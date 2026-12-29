@@ -14,11 +14,12 @@ deep link, tracks each lead (`0` wait, `1` hold, `2` approve, `3` cancel, `4` tr
   first `GET transfer/token` (creates the token). Append `.json` to calls below, except `.csv` ones and
   `pay/{resume,cancel,check}`. See `references/authentication.md`.
 - Auth: `?id={user_id}-{user_api}` (query string, also for POST) or `Authorization: Bearer {user_api}`.
+  GET calls that take an `id` parameter need the Bearer header; POST calls may send the resource `id` in the body.
 - Always HTTP 200 + JSON; check `status`. Success is flat `{"status":"ok",...}` or has `"data":[...]`; error is
   `{"status":"error","error":"<code>"}`. Times are Unix seconds, `0` = unset.
-- Any call may fail with `key access ban func db unpaid limit`. `unpaid` = no active paid subscription once the grace period (7 days by default) is over (not needed by
-  profile, billing, CRM, transfer token/resolve).
-- Some writes need tariff features (errors `broadcasts`, `screens` incl. CAS and cleanup, `crm`); switching off is always allowed.
+- Any call may fail with `key access ban func db unpaid limit`. `unpaid` = no active subscription (a free-plan period counts) once the grace period (7 days by
+  default) is over (not needed by profile, billing, CRM, transfer token/resolve).
+- Some writes need tariff features (errors `broadcasts`, `screens` incl. anti-spam guard and cleanup, `crm`); switching off is always allowed.
 
 ## Endpoints
 
@@ -37,7 +38,7 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | GET,POST bots/profile | Read / save `name`,`description`,`short_description` |
 | **campaigns.md** |
 | GET camp/{list,get,link,flowstats,clean} | All / one / deep link / tracker stats / cleanup progress |
-| POST camp/{add,edit,del,pause,mode,cas,flow,flowsync,clean} | Create (`bot`,`chat`) / edit / soft-delete / pause (`pause=1`) or resume / welcome mode `0` classic `1` screens / CAS / create flow / restore it / start cleanup |
+| POST camp/{add,edit,del,pause,mode,cas,flow,flowsync,clean} | Create (`bot`,`chat`) / edit / soft-delete / pause (`pause=1`) or resume / welcome mode `0` classic `1` screens / anti-spam guard / create flow / restore it / start cleanup |
 | GET,POST camp/broadcast | Triggered blocks / save one (also in broadcasts.md) |
 | POST camp/btest | Preview a block to yourself |
 | GET screen/list | Screens with buttons (`camp`) |
@@ -50,10 +51,10 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | POST broadcast/{pause,resume,reset,cancel,del,test} | Pause / resume / back to draft / stop / delete / preview |
 | **crm.md** |
 | GET crm/{bot,team,operator,template,event}/list | Bots / teams / operators+seats / sets+templates / events (`bot`) |
-| POST crm/{bot,team,operator,template,set,event} | CRM per bot (`bot`,`crm`) / team / operator (one-time `token`) / template / set / event; `id=0` creates |
+| POST crm/{bot,team,operator,template,set,event} | CRM per bot (`bot`,`crm`) / team / operator (`token` shown once) / template / set / event; `id=0` creates |
 | POST crm/{team,operator,template,set,event}/del | Delete (a team must have no operators) |
-| POST crm/{team/bots,team/sets,operator/status,operator/reset} | Replace bot allowlist / shared template sets / enable `0` or disable `1` operator / new one-time token |
-| GET crm/{stats,dialog/list} | Stats / open dialogs (`before`,`filter`,`bot`) |
+| POST crm/{team/bots,team/sets,operator/status,operator/reset} | Replace bot allowlist / shared template sets / enable `0` or disable `1` operator / new sign-in token |
+| GET crm/{stats,dialog/list} | Stats / open dialogs (`before`+`before_id`,`filter`,`bot`) |
 | POST crm/dialog/assign | Reassign / return to pool (`dialog`,`operator`) |
 | **leads-stats.md** |
 | GET leads/{list,summary,export.csv} | Leads / counts per status / CSV |
@@ -61,7 +62,7 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | GET stats/{summary,series,campaigns,report,report.csv} | Totals / per day / top campaigns / report by `group` date, campaign or bot / CSV |
 | **transfer.md** |
 | GET transfer/{token,resolve,targets} | Your transfer token / check recipient `token` / your other bots for a campaign |
-| POST transfer/{token,bot,camp,move} | Regenerate token / hand over bot / campaign / move campaign to your other bot |
+| POST transfer/{token,bot,camp,move} | Regenerate token / hand over bot / campaign (both `leads`,`keep_postbacks`) / move campaign to your other bot |
 | **billing.md** |
 | GET tariff/list | Plans, prices, proration |
 | POST tariff/buy | Pay for a plan (`tariff` id), returns `url` |
@@ -70,14 +71,32 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 
 ## Gotchas
 
-- `id` is also the resource id: unless `{user_id}-{key}`-shaped it is ignored for auth and the Bearer header is used.
+- `id` is also the resource id: on a POST keep `?id={user_id}-{key}` in the query and put the resource `id` in the body;
+  on a GET with its own `id` use the Bearer header (an `id` that isn't key-shaped is ignored for auth).
 - Soft errors: `status: ok` plus `error` (`connect`, `create`, `sync`, `noflow`, `stats`) on `profile/tracker` POST and
   `camp/flow*`.
-- `camp/add`: `bot`/`chat` come from `bots/chats`; one chat per live campaign; fixed after creation.
-- Media: `media/upload` (multipart `file`) first, then `media`+`media_type` (`1` photo, `2` video); `""` removes.
+- `camp/add`: take `bot`/`chat` from `bots/chats` (it hides chats used by a live campaign; `add` itself doesn't refuse a
+  duplicate); both are fixed after creation. Status `4` (campaign) / `5` (bot) = under review.
+- Media: `media/upload` (multipart `file`) first, then `media`+`media_type` (`1` photo, `2` video); `""` removes. One
+  upload per place; repeating the current value is harmless; error `media` = the file is gone, upload it again.
 - Transfer: `leads` defaults to `0` = ALL leads deleted for good; pass `leads=1`. Run `transfer/resolve` first.
-- Full replace: `button/edit`, `crm/team/bots`, `crm/team/sets`. Flag must be present: `camp/mode`, `camp/cas`, `crm/bot`.
+  `keep_postbacks` defaults to `false`: the campaigns' own postback URLs are cleared (with a bot, its custom events also
+  lose their URL and are disabled); `true` keeps them, visible to the recipient, tokens included. `bot`/`camp` never carry
+  the tracker flow over.
+  `media_lost` = the old bot can't hand pictures out, nothing changed; `drop_media=1` goes on without them.
+- Full replace (omitted fields are cleared): POST `bots/profile`, `camp/broadcast`, `broadcast/edit`, `button/edit`,
+  `crm/team/bots`, `crm/team/sets`, and edits by `crm/{team,operator,template,event}`. Flag must be present: `camp/mode`,
+  `camp/cas`, `crm/bot`.
+- `func` also means: campaign `name`/`button` over 128 characters, campaign `link` or a postback URL over 2048, a
+  postback URL (global, campaign, event) that is not `http(s)`, an empty button `label` or event `url`.
+- Text is 4096, with media 1024: `caption` (campaign, screen), `long` (`broadcast/edit`, enabling a triggered block).
+- `held` = frozen by moderation (e.g. screens mode, enabling a block, group cleanup, transfer).
+- Id lists (`campaigns`, `order`): comma-separated string or JSON array. Empty `campaigns` in `broadcast/edit` = all.
 - Broadcasts: `start` tops up unreached leads only; `reset` re-sends to all; cancel a running one before delete.
 - Billing: `tariff` is the numeric id; a free plan is refused (`active`) while a paid one has over 5 days; `uid` = `pay_id`.
-- `cr` is 0-1 in `stats/*`, a percent in `camp/flowstats`. CSV calls return `text/csv`, not JSON.
-- `busy` = rate limit: uploads 20/h, invoices 20/60 s, flow resync 30/min, tracker connect 15/min.
+- `cr` is 0-1 in `stats/*`, a percent in `camp/flowstats`. CSV calls return `text/csv`, not JSON; text cells that could
+  run as a spreadsheet formula get a leading `'`.
+- `busy` = rate limit: media and bot photo uploads 20/h. Per minute: previews 10 (`screen/test`; `camp/btest` with
+  `broadcast/test`); transfer camp/move 10; tracker connect 15; bot connect, bot profile save, campaign create, cleanup
+  start, invoices, payment cancel, transfer targets 20; bot profile read, flow create/resync/stats 30; stats and payment
+  check 60.
