@@ -180,8 +180,9 @@ period — that switch is blocked (error `active`, see below).
 
 Reopens the payment page for your own unfinished (pending) payment and returns its
 URL. Lets you complete an abandoned payment without creating a duplicate: the gateway
-matches the invoice by store and `uid`, so the same `pay_id` always leads to the same
-form.
+matches the invoice by store and `uid`, so the same `pay_id` leads to the same form
+(an unpaid invoice is dropped by the gateway after 7 days; resuming then issues a new
+one). Resuming moves the payment's `created` date to now.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -317,7 +318,8 @@ Returns your payment history, newest first, with pagination. Internal settlement
 
 `data` is an array (empty `[]` when there are no payments). The `tariff` field is the
 numeric tariff identifier (not a code or a name). The `created` and `paid` fields are
-Unix time in seconds; `paid` is `0` for pending and unpaid invoices.
+Unix time in seconds; `created` is when the invoice was issued or last resumed, and
+`paid` is `0` for pending and unpaid invoices.
 
 | `status` | Meaning |
 |---|---|

@@ -287,6 +287,44 @@ unchanged is accepted.
 
 ---
 
+<a id="camp-checks"></a>
+
+## Pre-flight checks
+
+`GET /api/camp/checks.json`
+
+Warnings about your active and paused campaigns that look broken. No parameters.
+A campaign with nothing to report is left out. Warnings block nothing.
+
+```json
+{
+  "status": "ok",
+  "data": [{ "id": 12, "warnings": ["bot_admin", "no_route"] }]
+}
+```
+
+| Warning | Meaning |
+|---|---|
+| `bot_off` | The bot is disconnected, under review, or its token was revoked |
+| `bot_admin` | The bot is not an administrator of the chat |
+| `chat_moved` | The group was upgraded to a supergroup and has a new ID |
+| `welcome_empty` | The welcome has neither text nor media |
+| `button_dropped` | A button caption or URL is missing or invalid, so no button is sent |
+| `button_bad_url` | Telegram refuses the button URL, and the whole message with it |
+| `no_route` | No URL button, link or @username, and no operator chat or triggered message to bring one |
+| `markdown` | Unclosed Markdown: the text is sent without formatting |
+| `link_underscore` | Markdown removes underscores from a link or @username |
+| `no_postback` | No postback URL, neither on the campaign nor global |
+| `no_start` | An active campaign that nobody has started yet |
+
+Ignore codes you don't know: the list may grow.
+
+| Error | Meaning |
+|---|---|
+| `busy` | More than 30 calls in a minute |
+
+---
+
 <a id="camp-link"></a>
 
 ## Get deep link

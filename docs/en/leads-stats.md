@@ -1,7 +1,7 @@
 # Leads, journal & stats
 
-View and export leads, read the raw chat activity journal, and fetch aggregated
-statistics.
+View and export leads, read the raw chat activity journal, fetch aggregated
+statistics, and see or test the postbacks sent to your tracker.
 
 Every endpoint on this page requires an active subscription (a free-plan period
 counts). If it has lapsed and the grace period is over, they return the `unpaid`
@@ -532,4 +532,97 @@ run as a spreadsheet formula gets a leading apostrophe, as in the
 | Error | Meaning |
 |---|---|
 | `busy` | Statistics rate limit exceeded |
+| `db` | Database error |
+
+---
+
+<a id="postback-list"></a>
+
+## Postback log
+
+`GET /api/postback/list.json`
+
+What was sent to your tracker and how it answered, newest first: lead-status
+postbacks and CRM operator events. A postback that is still being retried appears
+once the retries are over.
+
+| Parameter | Required | Description |
+|---|---|---|
+| `lead` | | Only this lead |
+| `campaign` | | Only this campaign's leads |
+| `limit` | | Page size (default 50, maximum 200) |
+| `offset` | | Pagination offset |
+
+```json
+{
+  "status": "ok",
+  "days": 30,
+  "data": [
+    {
+      "id": 5012,
+      "time": 1747735262,
+      "event": 2,
+      "lead": 1001,
+      "campaign": 12,
+      "subscriber": 9876543210,
+      "username": "alice",
+      "result": "failed",
+      "code": 200,
+      "attempts": 1,
+      "reason": "bad-click",
+      "url": "https://track.example.com/postbacks/***?click=abc456xyz&status=approve"
+    }
+  ]
+}
+```
+
+`days` is how long records are kept. `event` is a [lead status](#lead-statuses)
+code, or `10` for a CRM operator event. `result` is `sent` or `failed`; `code` is
+the HTTP status of the last attempt, `0` when there was no reply. `reason` is set
+on a failed record: the tracker's error code if it gave one, or `network` (no
+reply), `blocked` (a private address), `url` (not a valid address), `long` (over
+2048 characters, not sent). In `url`, keys and anything else that may be secret
+are replaced by `***`.
+
+---
+
+<a id="postback-test"></a>
+
+## Test a postback
+
+`POST /api/postback/test.json`
+
+Sends one real request to a saved postback URL. The click id is made up and starts
+with `toptest`, and `{lead}` carries the same value; `{subscriber}` and `{username}`
+are empty. Your tracker may still record a test lead from it. The test is not retried
+and not added to the log.
+
+| Parameter | Required | Description |
+|---|---|---|
+| `event` | yes | `wait`, `hold`, `approve`, `cancel` or `trash` |
+| `campaign` | | Campaign ID: its own URLs, or the global ones if it has none. `0` or absent — the global ones |
+
+```json
+{
+  "status": "ok",
+  "result": "failed",
+  "code": 200,
+  "reason": "bad-click",
+  "url": "https://track.example.com/postbacks/***?click=toptest4f2a9c1b7d3e&status=approve",
+  "click": "toptest4f2a9c1b7d3e",
+  "source": "global"
+}
+```
+
+`result`, `code`, `reason` and `url` read as in the log. A tracker that answers
+`bad-click` or `no-id` got the request and simply does not know the made-up click.
+`source` says whose URL was used: `campaign` or `global`.
+
+| Error | Meaning |
+|---|---|
+| `func` | Unknown `event` |
+| `access` | The campaign is not yours or does not exist |
+| `empty` | No URL is set for this event |
+| `noclick` | The URL has no `{click}` macro, so it is not sent |
+| `busy` | More than 5 tests a minute |
 | `db` | Database error |

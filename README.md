@@ -26,10 +26,10 @@ writes calls with the right endpoints, parameters and error handling instead of 
 |---|---|
 | **Profile and tracker** | account data, API key rotation, global postback templates, notifications and language, connecting the AlterCPA Lite tracker |
 | **Bots** | connect and disconnect Telegram bots, bot profile and avatar, chats where the bot is an administrator, the default campaign |
-| **Campaigns, screens, media** | campaign CRUD, deep links, pause and resume, tracker flows, welcome screens with buttons, media upload, the anti-spam guard, group cleanup |
+| **Campaigns, screens, media** | campaign CRUD, deep links, pause and resume, tracker flows, welcome screens with buttons, media upload, the anti-spam guard, group cleanup, pre-flight checks of broken campaigns |
 | **Broadcasts** | triggered follow-ups per lead status; manual bulk broadcasts: create, start, pause, resume, cancel |
 | **CRM: teams and operators** | teams, operators, canned replies, custom events, CRM statistics, dialog oversight |
-| **Leads, journal, stats** | leads and per-status counts, chat activity journal, summary and grouped statistics, CSV exports |
+| **Leads, journal, stats** | leads and per-status counts, chat activity journal, summary and grouped statistics, CSV exports, the postback log and a test send |
 | **Transfer** | hand a bot with its campaigns, or a single campaign, over to another account |
 | **Tariffs and billing** | tariffs, payments (start, resume, cancel, check), payment history |
 
@@ -74,7 +74,7 @@ https://my.altercpa.top/api/{area}/{func}.json?id={key}
 ```
 
 Calls that take their own `id` parameter (such as `camp/get`) send the key as `Authorization: Bearer {user_api}`
-instead. A few paths differ — CRM calls have three segments, `pay/*` has no `.json` — and `SKILL.md` lists them all.
+instead. A few paths differ — CRM calls have three segments, `pay/resume`, `pay/cancel` and `pay/check` have no `.json` — and `SKILL.md` lists them all.
 
 ## Update
 

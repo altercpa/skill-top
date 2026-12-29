@@ -44,7 +44,9 @@ and defaults to `0`:
 are cleared and the recipient's global postbacks apply to the campaigns; custom events
 that move with a bot stay but are disabled until the recipient sets their URLs and enables them. With
 `true` the recipient sees your postback URLs, including any token in them. Postbacks already
-queued for leads you hand over (`leads=1`) still go to their original URLs. The tracker flow
+queued for leads you hand over (`leads=1`) still go to their original URLs. The
+[postback log](leads-stats.md) of those leads, queued postbacks included, moves to the
+recipient only with `keep_postbacks=true`; otherwise it stays with you. The tracker flow
 is never transferred.
 
 All write operations run inside a single database transaction. Messages still
@@ -175,6 +177,7 @@ history follows the bot to its new owner.
 | `access` | You are not the owner of this bot |
 | `notfound` | The transfer token does not match any account |
 | `unpaid` | Your subscription is inactive, or the recipient has no active subscription |
+| `quarantine` | The recipient's account can't receive a bot: it is under moderation review or blocked |
 | `limit` | The recipient does not have enough free slots for the transferred campaigns |
 | `held` | The bot or one of its campaigns is frozen by moderation, or your account is under moderation review |
 | `busy` | The bot or a campaign changed meanwhile — retry |

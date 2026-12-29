@@ -58,7 +58,7 @@ used instead).
 |---|---|
 | `0` | Active |
 | `1` | Disabled |
-| `2` | Token invalid |
+| `2` | Token rejected: Telegram no longer accepts it (revoked, or the bot deleted). Connect the bot again with a new token |
 | `4` | Sleep (paused because the subscription lapsed; resumes on renewal) |
 | `5` | Under review: the bot isn't serving (see [Connect a bot](#bots-add)) |
 
@@ -106,10 +106,15 @@ token again, the existing record is reactivated (status becomes active) — no d
 is created, and the bot's campaigns are preserved. A token already linked to another
 account is rejected.
 
+**New token:** after revoking a token in BotFather, send the new one here. It is the same
+bot, so the same record is updated, the status returns to `0` and its campaigns work
+again.
+
 | Error | Meaning |
 |---|---|
 | `token` | Token not provided, invalid or revoked (Telegram rejected `getMe`) |
 | `exists` | This Telegram bot is already connected to another account |
+| `quarantine` | Your account is under moderation review: it can't connect a bot it doesn't have, a disconnected one included. Reconnecting a bot from [your list](bots.md#bots-list) works |
 | `webhook` | Token is valid, but webhook registration failed (the new record is rolled back) |
 | `func` | Internal error (token encryption or client construction) |
 | `busy` | More than 20 connection attempts per minute |
@@ -123,8 +128,8 @@ account is rejected.
 
 `GET /api/bots/chats.json`
 
-Returns the chats where the bot is an administrator (read from our backend's cache),
-**excluding** chats already occupied by one of your live campaigns (one chat — one
+Returns the chats where the bot is an administrator, as far as we have been told
+by Telegram, **excluding** chats already occupied by one of your live campaigns (one chat — one
 campaign). It is used as the selection list when creating a campaign: always take the
 chat from here, the API itself doesn't refuse a second campaign on the same chat.
 An empty list is normal (the bot was just added, isn't an admin anywhere, or all its
@@ -143,11 +148,12 @@ chats are already taken).
 }
 ```
 
-`data` is an array (empty `[]` on a cache miss or if all chats are already taken). The
-`type` field is the Telegram chat type string (`channel`, `group`, `supergroup`). The
-cache is filled the moment the bot is granted administrator rights in a chat; if an
-expected chat is missing, make sure the bot really is an administrator and retry the
-request.
+`data` is an array, the latest learned chat first (empty `[]` if none is known or all
+chats are already taken). The `type` field is the Telegram chat type string (`channel`,
+`group`, `supergroup`). A chat is listed the moment the connected bot is granted
+administrator rights in it and stays listed while it has them, through disconnecting and
+reconnecting the bot. If an expected chat is missing, take the bot's administrator rights
+away and grant them again, then retry the request.
 
 | Error | Meaning |
 |---|---|

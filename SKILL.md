@@ -1,6 +1,6 @@
 ---
 name: altercpa-top-api
-description: "AlterCPA TOP is a Telegram join-tracking service (bots, campaigns, postbacks to trackers). Use this skill for the TOP user API (my.altercpa.top/api) - bots, campaigns, welcome screens and media, broadcasts, CRM teams and operators, leads export, stats, transfer, billing, API key, global postbacks."
+description: "AlterCPA TOP is a Telegram join-tracking service (bots, campaigns, postbacks to trackers). Use this skill for the TOP user API (my.altercpa.top/api) - bots, campaigns, welcome screens and media, campaign checks, broadcasts, CRM teams and operators, leads export, stats, transfer, billing, API key, global postbacks, postback log and test."
 ---
 
 # AlterCPA TOP API
@@ -38,6 +38,7 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | GET,POST bots/profile | Read / save `name`,`description`,`short_description` |
 | **campaigns.md** |
 | GET camp/{list,get,link,flowstats,clean} | All / one / deep link / tracker stats / cleanup progress |
+| GET camp/checks | Warnings about active and paused campaigns that look broken (bot, chat, welcome, postback) |
 | POST camp/{add,edit,del,pause,mode,cas,flow,flowsync,clean} | Create (`bot`,`chat`) / edit / soft-delete / pause (`pause=1`) or resume / welcome mode `0` classic `1` screens / anti-spam guard / create flow / restore it / start cleanup |
 | GET,POST camp/broadcast | Triggered blocks / save one (also in broadcasts.md) |
 | POST camp/btest | Preview a block to yourself |
@@ -60,6 +61,8 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | GET leads/{list,summary,export.csv} | Leads / counts per status / CSV |
 | GET journal/{list,list.csv} | Join/leave journal (`bot`,`chat`) / CSV |
 | GET stats/{summary,series,campaigns,report,report.csv} | Totals / per day / top campaigns / report by `group` date, campaign or bot / CSV |
+| GET postback/list | Postback log: what was sent and how the tracker answered (`lead`,`campaign`) |
+| POST postback/test | Send one saved template with a made-up click (`event`, `campaign`, 0 = global). A real request the tracker may record as a test lead: ask the user first |
 | **transfer.md** |
 | GET transfer/{token,resolve,targets} | Your transfer token / check recipient `token` / your other bots for a campaign |
 | POST transfer/{token,bot,camp,move} | Regenerate token / hand over bot / campaign (both `leads`,`keep_postbacks`) / move campaign to your other bot |
@@ -76,27 +79,32 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 - Soft errors: `status: ok` plus `error` (`connect`, `create`, `sync`, `noflow`, `stats`) on `profile/tracker` POST and
   `camp/flow*`.
 - `camp/add`: take `bot`/`chat` from `bots/chats` (it hides chats used by a live campaign; `add` itself doesn't refuse a
-  duplicate); both are fixed after creation. Status `4` (campaign) / `5` (bot) = under review.
+  duplicate); both are fixed after creation. Status `4` (campaign) / `5` (bot) = under review; bot `2` = Telegram rejects
+  its token, send a new one to `bots/add`.
 - Media: `media/upload` (multipart `file`) first, then `media`+`media_type` (`1` photo, `2` video); `""` removes. One
   upload per place; repeating the current value is harmless; error `media` = the file is gone, upload it again.
 - Transfer: `leads` defaults to `0` = ALL leads deleted for good; pass `leads=1`. Run `transfer/resolve` first.
   `keep_postbacks` defaults to `false`: the campaigns' own postback URLs are cleared (with a bot, its custom events also
   lose their URL and are disabled); `true` keeps them, visible to the recipient, tokens included. `bot`/`camp` never carry
-  the tracker flow over.
+  the tracker flow over. The postback log of handed-over leads follows only with `keep_postbacks=true`.
   `media_lost` = the old bot can't hand pictures out, nothing changed; `drop_media=1` goes on without them.
 - Full replace (omitted fields are cleared): POST `bots/profile`, `camp/broadcast`, `broadcast/edit`, `button/edit`,
   `crm/team/bots`, `crm/team/sets`, and edits by `crm/{team,operator,template,event}`. Flag must be present: `camp/mode`,
   `camp/cas`, `crm/bot`.
 - `func` also means: campaign `name`/`button` over 128 characters, campaign `link` or a postback URL over 2048, a
   postback URL (global, campaign, event) that is not `http(s)`, an empty button `label` or event `url`.
-- Text is 4096, with media 1024: `caption` (campaign, screen), `long` (`broadcast/edit`, enabling a triggered block).
+- Text is 4096, with media 1024. Campaign and screen add/edit return `caption` only for a text over 1024 with media
+  attached (a text without media is not length-checked there). `long` covers both limits (`broadcast/edit`, enabling a
+  triggered block).
 - `held` = frozen by moderation (e.g. screens mode, enabling a block, group cleanup, transfer).
+- `quarantine` = account under moderation review: no new bot (`bots/add` for one you don't have; reconnecting a listed
+  bot works) and no free plan (`tariff/buy`). On `transfer/bot` it is about the recipient: under review or blocked.
 - Id lists (`campaigns`, `order`): comma-separated string or JSON array. Empty `campaigns` in `broadcast/edit` = all.
 - Broadcasts: `start` tops up unreached leads only; `reset` re-sends to all; cancel a running one before delete.
 - Billing: `tariff` is the numeric id; a free plan is refused (`active`) while a paid one has over 5 days; `uid` = `pay_id`.
 - `cr` is 0-1 in `stats/*`, a percent in `camp/flowstats`. CSV calls return `text/csv`, not JSON; text cells that could
   run as a spreadsheet formula get a leading `'`.
 - `busy` = rate limit: media and bot photo uploads 20/h. Per minute: previews 10 (`screen/test`; `camp/btest` with
-  `broadcast/test`); transfer camp/move 10; tracker connect 15; bot connect, bot profile save, campaign create, cleanup
-  start, invoices, payment cancel, transfer targets 20; bot profile read, flow create/resync/stats 30; stats and payment
+  `broadcast/test`); transfer camp/move 10; postback test 5; tracker connect 15; bot connect, bot profile save, campaign create, cleanup
+  start, invoices, payment cancel, transfer targets 20; bot profile read, flow create/resync/stats, camp checks 30; stats and payment
   check 60.
