@@ -771,7 +771,7 @@ a longer text with media is refused with `caption`.
 
 | Error | Meaning |
 |---|---|
-| `func` | `camp` equals `0` or `media` failed validation |
+| `func` | `camp` equals `0`, `name` is over 128 characters, or `media` failed validation |
 | `caption` | `text` is longer than 1024 characters and media is attached |
 | `media` | The media file is no longer available — upload it again |
 | `access` | The campaign isn't yours |
@@ -806,7 +806,7 @@ As with campaigns, repeating the current `media` value keeps the delivered pictu
 
 | Error | Meaning |
 |---|---|
-| `func` | `id` equals `0` or `media` failed validation |
+| `func` | `id` equals `0`, `name` is over 128 characters, or `media` failed validation |
 | `caption` | The result would be media with a text over 1024 characters (accepted only if the screen is already like that and the text is unchanged) |
 | `media` | The new media file is no longer available — upload it again |
 | `access` | The screen isn't yours |
@@ -955,7 +955,7 @@ card.
 | `screen` | ✓ | Screen ID |
 | `label` | ✓ | Button label, up to 128 characters; an empty one is refused (`func`) |
 | `kind` | | `0` URL button (default), `1` navigation to another screen |
-| `link` | | Required when `kind` = 0: a valid URL (`https`/`http`/`tg`/`t.me`/`telegram.me`/`@handle`); forcibly cleared when `kind` = 1 |
+| `link` | | Required when `kind` = 0: a valid URL (`https`/`http`/`tg`/`t.me`/`telegram.me`/`@handle`) up to 2048 characters; forcibly cleared when `kind` = 1 |
 | `target` | | Required when `kind` = 1: `scr_id` of another screen in the same campaign (not this screen); forcibly `0` when `kind` = 0 |
 
 ```json
@@ -967,7 +967,7 @@ card.
 
 | Error | Meaning |
 |---|---|
-| `func` | `screen` equals `0`, `label` is empty, or an invalid `kind`/`link`/`target` combination |
+| `func` | `screen` equals `0`, `label` is empty or over 128 characters, `link` is over 2048, or an invalid `kind`/`link`/`target` combination |
 | `access` | The screen isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff |
 | `limit` | The button limit (`screen_buttons_max`) was reached |
@@ -987,9 +987,9 @@ as on add. Requires the screens feature.
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Button ID |
-| `label` | ✓ | New button label; can't be empty |
+| `label` | ✓ | New button label, up to 128 characters; can't be empty |
 | `kind` | | `0` URL button, `1` navigation |
-| `link` | | Required when `kind` = 0 (a valid URL); cleared when `kind` = 1 |
+| `link` | | Required when `kind` = 0 (a valid URL up to 2048 characters); cleared when `kind` = 1 |
 | `target` | | Required when `kind` = 1 (another screen in the same campaign); when `kind` = 0 → `0` |
 
 ```json
@@ -998,7 +998,7 @@ as on add. Requires the screens feature.
 
 | Error | Meaning |
 |---|---|
-| `func` | `id` equals `0`, `label` is empty, or an invalid `kind`/`link`/`target` combination |
+| `func` | `id` equals `0`, `label` is empty or over 128 characters, `link` is over 2048, or an invalid `kind`/`link`/`target` combination |
 | `access` | The button isn't yours |
 | `screens` | The screens feature isn't enabled on the tariff |
 

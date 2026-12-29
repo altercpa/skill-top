@@ -91,8 +91,9 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 - Full replace (omitted fields are cleared): POST `bots/profile`, `camp/broadcast`, `broadcast/edit`, `button/edit`,
   `crm/team/bots`, `crm/team/sets`, and edits by `crm/{team,operator,template,event}`. Flag must be present: `camp/mode`,
   `camp/cas`, `crm/bot`.
-- `func` also means: campaign `name`/`button` over 128 characters, campaign `link` or a postback URL over 2048, a
-  postback URL (global, campaign, event) that is not `http(s)`, an empty button `label` or event `url`.
+- `func` also means: campaign `name`/`button`, screen `name` or button `label` over 128 characters, a campaign or
+  button `link` or a postback URL over 2048, a postback URL (global, campaign, event) that is not `http(s)`, an empty
+  button `label` or event `url`.
 - Text is 4096, with media 1024. Campaign and screen add/edit return `caption` only for a text over 1024 with media
   attached (a text without media is not length-checked there). `long` covers both limits (`broadcast/edit`, enabling a
   triggered block).
