@@ -1,16 +1,46 @@
 # Leads, journal & stats
 
-View and export leads, read the raw chat activity journal, fetch aggregated
-statistics, and see or test the postbacks sent to your tracker.
+Reading data: leads as a list and as CSV, joins and leaves in a chat, ready-made statistics and the
+postback log. You can also send a test postback to your tracker from here.
 
-Every endpoint on this page requires an active subscription (a free-plan period
-counts). If it has lapsed and the grace period is over, they return the `unpaid`
-error. Beyond that, any of them can return the system errors `key`, `ban`, and
-`db`; these are described in the
-[Authentication & conventions](authentication.md#errors) section.
-Endpoint-specific errors are listed in the tables below. The statistics endpoints
-(`stats/*`) also share a limit of 60 requests per minute per account; beyond it they
-return `busy`.
+<a id="recipe"></a>
+
+## Typical task: export yesterday's leads
+
+Day boundaries are in UTC. Both bounds are included in the selection, so the end of the day is 23:59:59.
+
+```bash
+API=https://my.altercpa.top/api
+AUTH="Authorization: Bearer 3f9a1c…b07e"
+FROM=$(( $(date -u +%s) / 86400 * 86400 - 86400 ))
+TO=$(( FROM + 86399 ))
+
+# How many leads and in which statuses
+curl -G -H "$AUTH" -d from=$FROM -d to=$TO "$API/leads/summary.json"
+
+# A file with all of them; add -d status=2 to get only the approved ones
+curl -G -H "$AUTH" -d from=$FROM -d to=$TO -o leads.csv "$API/leads/export.csv"
+```
+
+The dates refer to when the lead was **created**, while the status is the current one. Someone who
+started the bot yesterday and joined today appears in yesterday's export with the status `approve`.
+
+<a id="rules"></a>
+
+## General rules
+
+- **Subscription.** Every call requires an active subscription (the free plan counts too),
+  otherwise `unpaid`.
+- **Errors.** Besides those listed in the tables, any call can return `key`, `ban`, `unpaid` and `db`
+  ([system errors](authentication.md#errors)).
+- **Statistics limit.** All `stats/*` calls together get 60 requests per minute per account, beyond
+  that `busy`.
+- **Time** is in Unix seconds, `0` means not set. `from` and `to` are included in the selection.
+- **Codes are numbers only.** `status=approve` or a code that isn't in the table gives `func`; an
+  empty `status=` does not filter. The same goes for `action`.
+- **Pages.** `limit` is 50 by default, 200 at most; `offset` is how many records to skip.
+  The response has no total count: keep reading while full pages arrive. Set `to` so that new
+  records don't shift the pages.
 
 ---
 
@@ -18,18 +48,16 @@ return `busy`.
 
 ## Lead statuses
 
-All lead-status filter and response fields use **numeric codes**.
+| Code | Status | In CSV and postbacks | Meaning |
+|---|---|---|---|
+| `0` | Start | `wait` | Pressed Start in the bot but has not joined yet |
+| `1` | Request | `hold` | Sent a join request that is awaiting a decision |
+| `2` | Approve | `approve` | Joined the chat, or the request was approved |
+| `3` | Cancel | `cancel` | Left on their own |
+| `4` | Trash | `trash` | Removed or banned |
 
-| Code | Name | Meaning |
-|---|---|---|
-| `0` | wait | The subscriber opened the bot link but has not joined the chat yet |
-| `1` | hold | Sent a join request, awaiting an admin's approval |
-| `2` | approve | Joined the chat (or the request was approved) |
-| `3` | cancel | Left the chat voluntarily |
-| `4` | trash | Removed or banned from the chat |
-
-The full transition rules and postback-firing conditions are in the
-[Lead lifecycle](https://docs.altercpa.top/en/guide/leads/) section.
+When a status changes and when a postback is sent is covered in
+[Lead lifecycle](https://docs.altercpa.top/en/guide/leads/).
 
 ---
 
@@ -39,17 +67,16 @@ The full transition rules and postback-firing conditions are in the
 
 `GET /api/leads/list.json`
 
-Returns the current account's leads matching the filters, newest first.
+Your leads, newest first. All filters are optional and combine.
 
-| Parameter | Required | Description |
-|---|---|---|
-| `campaign` | | Filter by campaign ID (`0` or absent — all campaigns) |
-| `status` | | Filter by lead status code (`0`–`4`). Always applied when the parameter is supplied, including `status=0` (filter by `wait`) |
-| `from` | | Start of the lead-created date range, Unix time in seconds (applied when the value is > 0) |
-| `to` | | End of the lead-created date range, Unix time in seconds (applied when the value is > 0) |
-| `q` | | Subscriber search: an all-digits value is an exact match on subscriber ID; otherwise a substring search on the username (a leading `@` is dropped) |
-| `limit` | | Page size (default 50, maximum 200) |
-| `offset` | | Pagination offset (a negative value is clamped to 0) |
+| Parameter | Description |
+|---|---|
+| `campaign` | Filter by campaign ID (`0` or absent: all campaigns) |
+| `status` | [Lead status](#lead-statuses) code, `0`–`4`; without the parameter, all statuses |
+| `from` / `to` | Lead creation time |
+| `q` | Subscriber: a number is an exact Telegram ID, anything else is part of a username (a leading `@` is ignored) |
+| `limit` | Page size (default 50, maximum 200) |
+| `offset` | How many records to skip |
 
 ```json
 {
@@ -72,13 +99,19 @@ Returns the current account's leads matching the filters, newest first.
 }
 ```
 
-`data` is an array of leads (an empty `[]` when nothing is found); there is no
-`total` field in the response. `username` is an empty string when the subscriber
-has no Telegram username. `click` is an empty string when the subscriber arrived
-without a click payload (for example, opening the bot link directly rather than
-through a deep link). `start_time`, `join_time`, `leave_time`, and `created` are
-Unix time in seconds; a value of `0` means the event has not happened yet (for
-example, `join_time` is `0` while the lead is in the `wait` or `hold` status).
+If nothing is found, `data` is an empty array.
+
+| Field | Meaning |
+|---|---|
+| `campaign` / `bot` | Campaign and bot IDs |
+| `click` | Click id from the deep link; empty if the lead came through a campaign link without a click |
+| `subscriber` / `username` | The subscriber's Telegram ID and username; the username may be empty |
+| `start_time` | The last press of Start: starting again updates the time |
+| `join_time` | The last join; `0` means they have not joined yet |
+| `leave_time` | The last leave or removal; it stays after a rejoin, so use `status` for the current state |
+| `created` | When the lead was created, i.e. the first start. `from`, `to` and the sort order use it |
+
+Someone who opens the bot without a campaign code does not become a lead and is not in the list.
 
 ---
 
@@ -88,17 +121,14 @@ example, `join_time` is `0` while the lead is in the `wait` or `hold` status).
 
 `GET /api/leads/summary.json`
 
-Returns the lead counts broken down by each status for the current filter. The
-`status` filter itself is deliberately ignored here — the full breakdown across
-every status is returned, so the interface can show the big picture and let the
-user switch between statuses.
+How many leads are in each status under the same filters as the [list](#leads-list). The `status`
+parameter is ignored: the response always contains the breakdown by all statuses.
 
 | Parameter | Description |
 |---|---|
 | `campaign` | Filter by campaign ID |
-| `from` | Start of the lead-created date range (Unix time in seconds) |
-| `to` | End of the lead-created date range (Unix time in seconds) |
-| `q` | Subscriber search (a number — exact subscriber ID; otherwise a username substring) |
+| `from` / `to` | Lead creation time |
+| `q` | Subscriber: a number is an exact Telegram ID, anything else is part of a username |
 
 ```json
 {
@@ -114,11 +144,8 @@ user switch between statuses.
 }
 ```
 
-The `total` and `counts` fields sit at the top level of the response (not inside
-a nested `data` object). `counts` is a map where the key is the lead status code
-as a string and the value is the number of leads in that status. Only statuses
-that have leads are listed — a missing key means zero. `total` is the sum across
-all statuses.
+`total` and `counts` are at the top level of the response, without `data`. The keys of `counts` are
+status codes as strings. A status with no leads is missing from the response: treat it as zero.
 
 ---
 
@@ -128,46 +155,31 @@ all statuses.
 
 `GET /api/leads/export.csv`
 
-Returns the current account's filtered leads as a downloadable CSV file. It
-accepts the same filters as the [leads list](leads-stats.md#leads-list)
-but without pagination: the entire matching set is exported (no more than 100000
-rows).
+The same leads as a file. The filters are those of the [leads list](#leads-list): `campaign`,
+`status`, `from`, `to`, `q`, but without `limit` and `offset`.
 
-| Parameter | Description |
-|---|---|
-| `campaign` | Filter by campaign ID |
-| `status` | Filter by lead status code (applied when the parameter is supplied) |
-| `from` | Start of the lead-created date range (Unix time in seconds) |
-| `to` | End of the lead-created date range (Unix time in seconds) |
-| `q` | Subscriber search (a number — exact subscriber ID; otherwise a username substring) |
+The file holds at most **100,000 rows**, the newest ones; nothing tells you that it was cut. If you
+get exactly that many rows, export in parts by narrowing `from` and `to`.
 
-Unlike the other endpoints, the response is not JSON. It is `text/csv;
-charset=utf-8` with a UTF-8 BOM (so Cyrillic in campaign names opens correctly
-in Excel) and a `Content-Disposition: attachment; filename="leads-YYYYMMDD.csv"`
-header.
-
-The header row and column order:
+The response is `text/csv; charset=utf-8` with a UTF-8 BOM, comma-separated, with the file name
+`leads-YYYYMMDD.csv`. Columns:
 
 ```
 created,status,subscriber,username,campaign,bot,click,started,joined,left
 ```
 
-- `status` — the word label (`wait`, `hold`, `approve`, `cancel`, `trash`; for
-  an unknown code — the number itself).
-- `created`, `started`, `joined`, `left` — time in UTC in the
-  `YYYY-MM-DD HH:MM:SS` format; an empty string when the event has not happened
-  yet.
-- `campaign` — the campaign name (if it is empty — its code, otherwise `#<id>`).
-- `bot` — the bot's username (if it is empty — `#<id>`).
+- `status` is a word, not a code: `wait`, `hold`, `approve`, `cancel`, `trash`.
+- `created`, `started`, `joined`, `left` are times in UTC, `YYYY-MM-DD HH:MM:SS`; empty if the event
+  did not happen.
+- `campaign` is the campaign name, or its code if it has no name; if you no longer have the campaign, `#<id>`.
+- `bot` is the bot's username without `@`, or `#<id>`.
 
-Against spreadsheet formulas, `username`, `campaign`, `bot` and `click` get a leading
-apostrophe `'` where the value (or a part of it after a `;`) starts with `=`, `+`, `-` or
-`@`. Strip it before comparing with the JSON list.
+To keep a spreadsheet from running someone else's text as a formula, in `username`, `campaign`,
+`bot` and `click` an apostrophe `'` is placed before `=`, `+`, `-`, `@`, a tab or a line break: at
+the start of the value and after a `;` inside it. Strip it if you match clicks against your tracker.
 
-If the request fails before the file starts streaming, an ordinary JSON error
-response is returned (for example, `db`). Once the CSV header has been sent the
-response is already committed, so a failure while reading a row simply ends the
-stream — the client receives a truncated file.
+An error before the export starts arrives as ordinary JSON, so check the `Content-Type` of the
+response. If something fails midway, the file simply breaks off.
 
 ---
 
@@ -177,22 +189,22 @@ stream — the client receives a truncated file.
 
 `GET /api/journal/list.json`
 
-Returns the activity journal for a single chat — every join and leave event,
-including **organic** activity (users who joined without launching the bot),
-newest first. This is the raw source of channel dynamics; organic events do not
-create leads and do not fire postbacks. The endpoint is keyed to a specific
-bot + chat pair, so both parameters are required.
+All joins, leaves and requests of one chat, newest first, including **organic** ones: people who
+didn't come through your campaign. Organic activity creates no leads and sends no postbacks; if
+tracking it is turned off in the campaign, it does not get into the journal.
+
+Records are kept for a limited time, currently **30 days**. If you need a longer history, export the
+journal regularly.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `bot` | ✓ | Bot ID. Must belong to the current account, otherwise the `access` error |
-| `chat` | ✓ | Telegram chat ID |
-| `action` | | Filter by action type (see the table below). Applied when the parameter is supplied |
-| `paid` | | `paid=1` — only entries tied to a lead (`lead` ≠ 0); any other value — only organic entries (`lead` = 0). Applied when the parameter is supplied |
-| `from` | | Start of the date range, Unix time in seconds |
-| `to` | | End of the date range, Unix time in seconds |
+| `bot` | ✓ | ID of your bot |
+| `chat` | ✓ | Telegram chat ID, including the minus sign: `-1001234567890` |
+| `action` | | Action code from the table below; without the parameter, all |
+| `paid` | | `1`: only with a lead, any other value: only organic; without the parameter, all |
+| `from` / `to` | | Event time |
 | `limit` | | Page size (default 50, maximum 200) |
-| `offset` | | Pagination offset |
+| `offset` | | How many records to skip |
 
 ```json
 {
@@ -211,22 +223,19 @@ bot + chat pair, so both parameters are required.
 }
 ```
 
-`data` is an array of entries (an empty `[]` when nothing is found); there is no
-`total` field in the response. `action` is a **numeric code** for the action
-(see the table below), not a string. `lead` is the ID of the linked lead, or `0`
-for organic activity. `time` is Unix time in seconds.
+`lead` is the ID of the linked lead, or `0` for organic activity. If nothing is found, `data` is an empty array.
 
-| `action` | Meaning |
-|---|---|
-| `0` | join — the subscriber joined the chat |
-| `1` | leave — the subscriber left the chat voluntarily |
-| `2` | kicked — the subscriber was removed or banned |
-| `3` | request — the subscriber sent a join request |
+| `action` | In CSV | Meaning |
+|---|---|---|
+| `0` | `join` | Joined |
+| `1` | `leave` | Left on their own |
+| `2` | `ban` | Removed or banned |
+| `3` | `request` | Sent a join request |
 
 | Error | Meaning |
 |---|---|
-| `func` | `bot` or `chat` was not supplied |
-| `access` | The specified bot does not belong to the current account |
+| `func` | `bot` or `chat` is missing, or `action` is not in the code table |
+| `access` | The bot is not yours |
 
 ---
 
@@ -236,34 +245,24 @@ for organic activity. `time` is Unix time in seconds.
 
 `GET /api/journal/list.csv`
 
-Returns a single chat's activity journal as a downloadable CSV file. It accepts the
-same scope and filters as the [chat activity journal](leads-stats.md#journal-list)
-(`bot` and `chat` required, optional `action`/`paid`/`from`/`to`) but without
-pagination: the entire matching set is exported (no more than 100000 rows).
+The same journal as a file. The parameters are those of the [activity journal](#journal-list), but
+without `limit` and `offset`: `bot` and `chat` are required, `action`, `paid`, `from` and `to` are optional.
 
-Unlike the JSON endpoints, the response is `text/csv; charset=utf-8` with a UTF-8 BOM
-and a `Content-Disposition: attachment; filename="activity-YYYYMMDD.csv"` header.
-
-The header row and column order:
+The format, the 100,000-row cap and the behaviour on failure are the same as in the
+[lead export](#leads-export). The file name is `activity-YYYYMMDD.csv`. Columns:
 
 ```
 time,subscriber,username,action,type
 ```
 
-- `time` — the event time in UTC in the `YYYY-MM-DD HH:MM:SS` format.
-- `action` — the word label (`join`, `leave`, `ban`, `request`).
-- `type` — `paid` if the entry is tied to a lead, otherwise `organic`.
-- `username` gets the same leading apostrophe as in the
-  [lead export](leads-stats.md#leads-export) where it could run as a formula.
-
-Error behaviour matches the [lead export](leads-stats.md#leads-export): a
-failure before streaming starts returns a JSON error (`func`/`access`/`db`), while
-after the CSV header is sent the stream simply ends.
+- `time` is the time in UTC, `YYYY-MM-DD HH:MM:SS`.
+- `action` is a word: `join`, `leave`, `ban`, `request`.
+- `type` is `paid` if the record is linked to a lead, otherwise `organic`.
 
 | Error | Meaning |
 |---|---|
-| `func` | `bot` or `chat` was not supplied |
-| `access` | The specified bot does not belong to the current account |
+| `func` | `bot` or `chat` is missing, or `action` is not in the code table |
+| `access` | The bot is not yours |
 
 ---
 
@@ -273,22 +272,24 @@ after the CSV header is sent the stream simply ends.
 
 `GET /api/stats/summary.json`
 
-Aggregate counters over a period (the last 30 days by default) for the whole
-account or a single campaign. Computed in real time from current data: leads are
-counted by their **current** status (a snapshot at request time), so the five
-statuses sum to the total number of launches. The response is cached for a few
-minutes, so the figures refresh with a small delay.
+Counters and conversion over a period for the whole account or one campaign.
 
 | Parameter | Description |
 |---|---|
-| `campaign` | Filter by a single campaign (omit for account-wide statistics). If a campaign is specified but does not belong to the account — the `access` error |
-| `from` | Start of the period, Unix time in seconds (default — midnight 29 days ago; the window covers the last 30 days, including today) |
-| `to` | End of the period, Unix time in seconds (default — the current moment) |
+| `campaign` | Campaign ID; without the parameter, the whole account |
+| `from` / `to` | Period; by default the last 30 days, including today |
 
-**Period rules** (all `stats/*` endpoints): the window is rounded to whole days in
-UTC (`from` down to midnight, `to` up to the end of its day; a window ending today
-runs up to now). `to` cannot be in the future, and neither bound may reach further
-back than 400 days — out-of-range values are trimmed.
+How the figures are counted in all `stats/*` calls:
+
+- **Leads** are taken by creation date and **current** status. Each lead is counted once, so the
+  five statuses add up to the number of starts, and the figures for past days change as leads
+  join and leave.
+- **The period** is rounded to whole UTC days: `from` down, `to` to the end of the day, but no later
+  than the current moment. The bounds go no further back than 400 days: earlier ones are moved up.
+- **Organic and chat activity** come from the [journal](#journal-list), so for days older than its
+  retention period they are zero.
+- **Delay.** `summary`, `series` and `campaigns` are refreshed every 5 minutes; `report` is
+  computed on every request.
 
 ```json
 {
@@ -310,24 +311,22 @@ back than 400 days — out-of-range values are trimmed.
 }
 ```
 
-All fields sit at the top level of the response (not inside a nested `data`
-object). `totals` is the seven base counters: the five lead statuses (`wait`,
-`hold`, `approve`, `cancel`, `trash`) plus organic `org_join` and `org_leave`.
-The derived fields:
+The fields are at the top level of the response, without `data`.
 
-- `starts` — the sum of the five lead statuses (`wait` + `hold` + `approve` +
-  `cancel` + `trash`).
-- `confirms` — equals `totals.approve`.
-- `unsubs` — equals `totals.cancel`.
-- `lefts` — equals `totals.trash`.
-- `cr` — the conversion rate as a **fraction between 0 and 1** (`approve /
-  starts`), without multiplying by 100 and without rounding (for example,
-  `0.84`). If `starts` is 0, `cr` is 0.
+| Field | Meaning |
+|---|---|
+| `totals` | Leads by [status](#lead-statuses) and organic activity: `org_join` is joins, `org_leave` is leaves together with bans |
+| `starts` | All starts: the sum of the five statuses |
+| `confirms` / `unsubs` / `lefts` | The same as `approve`, `cancel` and `trash` |
+| `cr` | Conversion `approve / starts`: a fraction from 0 to 1, not rounded |
+
+With the `campaign` filter, organic activity is counted for the campaign's chat. If several campaigns
+are set up for one chat, each shows all of it, so don't add up `org_*` across campaigns.
 
 | Error | Meaning |
 |---|---|
-| `access` | A campaign is specified but does not belong to the current account |
-| `busy` | Statistics rate limit exceeded |
+| `access` | The campaign is not yours or does not exist |
+| `busy` | More than 60 statistics requests per minute |
 
 ---
 
@@ -337,14 +336,13 @@ The derived fields:
 
 `GET /api/stats/series.json`
 
-Per-day counters for building charts. It accepts the same filters as the
-[summary statistics](leads-stats.md#stats-summary).
+The same counters by day, for charts. The counting rules are in
+[summary statistics](#stats-summary).
 
 | Parameter | Description |
 |---|---|
-| `campaign` | Filter by a single campaign. If a campaign is specified but does not belong to the account — the `access` error |
-| `from` | Start of the period, Unix time in seconds (default — the last 30 days) |
-| `to` | End of the period, Unix time in seconds (default — the current moment) |
+| `campaign` | Campaign ID; without the parameter, the whole account |
+| `from` / `to` | Period; by default the last 30 days |
 
 ```json
 {
@@ -357,16 +355,14 @@ Per-day counters for building charts. It accepts the same filters as the
 }
 ```
 
-`series` is an array of points (one per day; an empty `[]` when there is no
-data); each point carries the date and the same seven counters as `totals` in
-the summary. `group` is always `"day"`. Days with no activity are omitted. Like
-the summary, the series is computed in real time from current data (leads by their
-current status) and cached for a few minutes.
+Days go in order, oldest first. A day with no leads and no organic activity is **skipped**: fill in
+the zeros yourself for a continuous chart. Leads are placed on the day they were created, organic
+activity on the day of the event. `group` is always `"day"`.
 
 | Error | Meaning |
 |---|---|
-| `access` | A campaign is specified but does not belong to the current account |
-| `busy` | Statistics rate limit exceeded |
+| `access` | The campaign is not yours or does not exist |
+| `busy` | More than 60 statistics requests per minute |
 
 ---
 
@@ -376,18 +372,14 @@ current status) and cached for a few minutes.
 
 `GET /api/stats/campaigns.json`
 
-A ranking of campaigns by performance over a period — the "Top campaigns" panel
-in the dashboard. It counts leads for each non-deleted campaign of the account
-and sorts by the number of confirmed subscribers (`approve`), then by `starts`,
-then by ID. Like the summary, it is computed in real time from current data (leads
-by their current status) and cached for a few minutes; organic activity does not
-take part in the ranking.
+The campaigns with the most approved leads over a period: sorted by `approve`, then by `starts` when
+equal, then by ID. Only non-deleted campaigns with at least one lead in the period are included.
+The counting rules are in [summary statistics](#stats-summary).
 
 | Parameter | Description |
 |---|---|
-| `from` | Start of the period, Unix time in seconds (default — the last 30 days) |
-| `to` | End of the period, Unix time in seconds (default — the current moment) |
-| `limit` | Ranking size (default 5; a value ≤ 0 or > 50 is coerced to 5) |
+| `from` / `to` | Period; by default the last 30 days |
+| `limit` | How many campaigns to return, `1`–`50`; by default and for any other value, 5 |
 
 ```json
 {
@@ -410,18 +402,14 @@ take part in the ranking.
 }
 ```
 
-`data` is an array of campaigns, sorted by `approve` descending, then `starts`,
-then ID ascending, and truncated to `limit`. For each campaign: `wait`, `hold`,
-`approve`, `cancel`, `trash` are the lead-status counters; `starts` is their sum;
-`cr` is the conversion rate as a fraction between 0 and 1 (`approve / starts`),
-as in the summary. There is no separate campaign filter here — the ranking is
-built across all non-deleted campaigns of the account, and only campaigns with at
-least one lead in the period are listed.
+`starts` is the sum of the five statuses, `cr` is the fraction `approve / starts` from 0 to 1. There
+is no organic activity here. If you need all campaigns at once, including deleted ones, use the
+[grouped report](#stats-report) with `group=campaign`.
 
 | Error | Meaning |
 |---|---|
-| `busy` | Statistics rate limit exceeded |
-| `db` | Database error |
+| `busy` | More than 60 statistics requests per minute |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -431,20 +419,19 @@ least one lead in the period are listed.
 
 `GET /api/stats/report.json`
 
-The grouped statistics table — the "Statistics" screen in the dashboard. It counts
-launches and leads by status (from current data, leads by their current status) plus
-chat activity (joins, leaves, bans), grouped by the chosen dimension. Unlike the top
-campaigns ranking, it includes deleted campaigns; activity is counted in the chats of
-your campaigns.
+The table from the **Statistics** page: leads by status and chat activity by day, campaign or bot.
+Deleted campaigns are included too. The counting rules are in [summary statistics](#stats-summary).
 
 | Parameter | Description |
 |---|---|
-| `group` | Grouping dimension: `date` (default), `campaign`, or `bot` |
-| `traffic` | Which traffic to count in the activity columns: `all` (default), `organic` (organic only), or `campaign` (campaign-driven only). Affects **only** `joins`/`leaves`/`bans`, not the status counters |
-| `from` | Start of the period, Unix time in seconds (default — the last 30 days) |
-| `to` | End of the period, Unix time in seconds (default — the current moment) |
-| `bots` | Comma-separated list of bot IDs — a multi-bot filter |
-| `campaigns` | Comma-separated list of campaign IDs — a multi-campaign filter |
+| `group` | Grouping: `date`, `campaign` or `bot`. By default and for an unknown value, `date` |
+| `traffic` | Whose activity to count: `all` (default), `organic` or `campaign` (leads only). Affects **only** `joins`, `leaves` and `bans` |
+| `from` / `to` | Period; by default the last 30 days |
+| `bots` | Comma-separated bot IDs, up to 500 |
+| `campaigns` | Comma-separated campaign IDs, up to 500 |
+
+IDs in `bots` and `campaigns` that aren't yours give no error, they just add nothing. A value that is
+not an ID (`0` included) gives `func`; an empty list does not filter.
 
 ```json
 {
@@ -490,24 +477,25 @@ your campaigns.
 
 | Field | Meaning |
 |---|---|
-| `key` | The group key: a date (`YYYY-MM-DD`) or a stringified campaign/bot ID |
-| `label` | The display label for the group (date / campaign name / `@bot`) |
-| `code` | The campaign code (present only when `group=campaign`) |
-| `total` | All leads (= sum of the five statuses, i.e. all `/start` launches) |
-| `valid` | All leads except `trash` (`total − trash`) |
-| `wait`…`trash` | Lead-status counters |
-| `cr` | `approve / total`, a fraction between 0 and 1 |
-| `validity` | `valid / total`, a fraction between 0 and 1 |
-| `joins` / `leaves` / `bans` | Chat activity: joins / voluntary leaves / bans (kept separate, unlike the rollups) |
+| `key` | Group key: a date (`YYYY-MM-DD`) or a campaign/bot ID as a string |
+| `label` | Label: the date, the campaign name (its code if it has no name) or the bot's `@username`; if there is none, `#<id>` |
+| `code` | Campaign code; present only with `group=campaign` |
+| `total` | All leads: the sum of the five statuses |
+| `valid` | All leads except `trash` |
+| `wait`…`trash` | Counters by lead status |
+| `cr` | `approve / total`, a fraction from 0 to 1 |
+| `validity` | `valid / total`, a fraction from 0 to 1 |
+| `joins` / `leaves` / `bans` | Activity in your campaigns' chats: joins, voluntary leaves, removals and bans |
 
-`rows` are sorted by date (newest first), and for the campaign/bot grouping by `total`
-descending, then `approve`, then ID. `totals` carries the same metrics summed across
-all rows (its `key`/`label` are empty).
+Days go newest first, campaigns and bots by `total` descending, then `approve`. `totals` is the total
+across all rows, with `cr` and `validity` computed from the overall sums. If several campaigns are set
+up for one chat, with `group=campaign` all of its activity is shown on the campaign with the lowest ID.
 
 | Error | Meaning |
 |---|---|
-| `busy` | Statistics rate limit exceeded |
-| `db` | Database error |
+| `func` | `bots` or `campaigns` contains a value that is not an ID |
+| `busy` | More than 60 statistics requests per minute |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -517,22 +505,25 @@ all rows (its `key`/`label` are empty).
 
 `GET /api/stats/report.csv`
 
-The same data as the [grouped report](leads-stats.md#stats-report), with the
-same parameters (`group`/`traffic`/`from`/`to`/`bots`/`campaigns`), as a downloadable
-CSV file. The response is `text/csv; charset=utf-8` with a UTF-8 BOM and a
-`Content-Disposition: attachment; filename="stats-YYYYMMDD.csv"` header.
+The [grouped report](#stats-report) as a file, with the same parameters. The response is
+`text/csv; charset=utf-8` with a UTF-8 BOM, the file name is `stats-YYYYMMDD.csv`. Columns:
 
-The first column is the grouping dimension (`date`, `campaign`, or `bot`; for the
-campaign grouping a `code` column is added), then
-`total,valid,wait,hold,approve,cancel,trash,cr,validity,joins,leaves,bans`. The last
-row is a `total` row with the sums across all groups. A campaign or bot name that could
-run as a spreadsheet formula gets a leading apostrophe, as in the
-[lead export](leads-stats.md#leads-export).
+```
+date,total,valid,wait,hold,approve,cancel,trash,cr,validity,joins,leaves,bans
+```
+
+- The first column is named after the grouping: `date`, `campaign` or `bot`. With `group=campaign` it
+  is followed by `code`.
+- `cr` and `validity` are fractions with four decimal places.
+- The last row is the total, with `total` in its first column.
+- Labels are protected with an apostrophe as in the [lead export](#leads-export), so a bot always
+  looks like `'@YourBot`.
 
 | Error | Meaning |
 |---|---|
-| `busy` | Statistics rate limit exceeded |
-| `db` | Database error |
+| `func` | `bots` or `campaigns` contains a value that is not an ID |
+| `busy` | More than 60 statistics requests per minute |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -542,16 +533,20 @@ run as a spreadsheet formula gets a leading apostrophe, as in the
 
 `GET /api/postback/list.json`
 
-What was sent to your tracker and how it answered, newest first: lead-status
-postbacks and CRM operator events. A postback that is still being retried appears
-once the retries are over.
+What went to your tracker and what it answered, newest first: postbacks for lead statuses and CRM
+operator events. Start with this call when a conversion is missing from the tracker: `lead=1001`
+shows all postbacks of one lead.
+
+A postback that is still being retried appears after the last attempt, usually within 6 minutes.
+There is no record at all if the postback was not sent: no URL is set for the status, or the
+unsubscribe came later than the [unsubscribe window](https://docs.altercpa.top/en/guide/campaigns/).
 
 | Parameter | Required | Description |
 |---|---|---|
 | `lead` | | Only this lead |
-| `campaign` | | Only this campaign's leads |
+| `campaign` | | Only leads of this campaign |
 | `limit` | | Page size (default 50, maximum 200) |
-| `offset` | | Pagination offset |
+| `offset` | | How many records to skip |
 
 ```json
 {
@@ -576,13 +571,28 @@ once the retries are over.
 }
 ```
 
-`days` is how long records are kept. `event` is a [lead status](#lead-statuses)
-code, or `10` for a CRM operator event. `result` is `sent` or `failed`; `code` is
-the HTTP status of the last attempt, `0` when there was no reply. `reason` is set
-on a failed record: the tracker's error code if it gave one, or `network` (no
-reply), `blocked` (a private address), `url` (not a valid address), `long` (over
-2048 characters, not sent). In `url`, keys and anything else that may be secret
-are replaced by `***`.
+| Field | Meaning |
+|---|---|
+| `days` | How many days records are kept; sits next to `data` |
+| `time` | Time of the last attempt |
+| `event` | [Lead status](#lead-statuses) code, or `10` for a CRM operator event |
+| `campaign`, `subscriber`, `username` | Whose lead it is; `0` and empty if you no longer have the lead |
+| `result` | `sent`: the tracker accepted it, `failed`: it did not |
+| `code` | HTTP status of the last attempt; `0` means there was no response |
+| `attempts` | How many attempts were made, at most 3. `1` on a failed record means the answer was final |
+| `reason` | Reason for the failure, see below |
+| `url` | The address sent; keys and anything that may be secret are replaced with `***` |
+
+`code: 200` together with `failed` is not a mistake in the log: the tracker responded but refused. In
+that case `reason` holds its error code, for example `bad-click`. If the tracker sent no code,
+`reason` is empty. The other reasons:
+
+| `reason` | Meaning |
+|---|---|
+| `network` | No response: a 3-second timeout, DNS, TLS or a refused connection |
+| `blocked` | The address is not public |
+| `url` | Invalid address |
+| `long` | The address is longer than 2048 characters, the request was not sent |
 
 ---
 
@@ -592,15 +602,20 @@ are replaced by `***`.
 
 `POST /api/postback/test.json`
 
-Sends one real request to a saved postback URL. The click id is made up and starts
-with `toptest`, and `{lead}` carries the same value; `{subscriber}` and `{username}`
-are empty. Your tracker may still record a test lead from it. The test is not retried
-and not added to the log.
+Sends one real request to a **saved** postback URL and returns the tracker's answer right away. The
+click id is made up and starts with `toptest`, and `{lead}` gets the same value; `{subscriber}` and
+`{username}` are empty. The tracker may record a test lead from this request. The test is not
+retried and does not get into the log.
+
+```bash
+curl -H "Authorization: Bearer 3f9a1c…b07e" -d event=approve -d campaign=12 \
+     "https://my.altercpa.top/api/postback/test.json"
+```
 
 | Parameter | Required | Description |
 |---|---|---|
-| `event` | yes | `wait`, `hold`, `approve`, `cancel` or `trash` |
-| `campaign` | | Campaign ID: its own URLs, or the global ones if it has none. `0` or absent — the global ones |
+| `event` | ✓ | `wait`, `hold`, `approve`, `cancel` or `trash` |
+| `campaign` | | Campaign ID. If it has at least one URL of its own, only its URLs are used, otherwise the global ones. `0` or no parameter means the global ones |
 
 ```json
 {
@@ -614,15 +629,16 @@ and not added to the log.
 }
 ```
 
-`result`, `code`, `reason` and `url` read as in the log. A tracker that answers
-`bad-click` or `no-id` got the request and simply does not know the made-up click.
-`source` says whose URL was used: `campaign` or `global`.
+`result`, `code`, `reason` and `url` are the same as in the [log](#postback-list). `status: ok` only
+means that the test ran: whether the tracker accepted it is in `result`. The reasons `bad-click`,
+`no-id` and `bad-id` are normal for a test: the request arrived, and the tracker doesn't know the
+made-up click. `source` is whose URL was used: `campaign` or `global`.
 
 | Error | Meaning |
 |---|---|
 | `func` | Unknown `event` |
-| `access` | The campaign is not yours or does not exist |
+| `access` | The campaign is not yours, is deleted or does not exist |
 | `empty` | No URL is set for this event |
-| `noclick` | The URL has no `{click}` macro, so it is not sent |
-| `busy` | More than 5 tests a minute |
-| `db` | Database error |
+| `noclick` | The URL has no `{click}` macro, so the request is not sent |
+| `busy` | More than 5 tests per minute |
+| `db` | Temporary error, retry the request |

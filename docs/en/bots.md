@@ -1,21 +1,29 @@
 # Bots
 
-Connecting and managing the Telegram bots that greet subscribers and track joins
-to your chats, plus editing the bot profile (name, description, avatar).
+Calls for connecting your Telegram bots: they greet subscribers and track joins to your chats. The bot's description and
+avatar and the choice of a chat for a new campaign are here too. An active subscription is required, the free plan
+included; without one the calls return `unpaid`.
 
-Every endpoint in this section requires authentication with your API key
-(see [Profile and API key](profile.md#profile-apikey)) **and an active
-subscription** (a free-plan period counts). Without a subscription the request returns the `unpaid` error; with a
-missing or invalid key — `key`; for a banned account — `ban`.
+**Typical task:** connect a bot and find a chat for a campaign.
 
-GET calls that take an `id` parameter (the bot ID) must carry the API key in the
-`Authorization: Bearer` header: the `?id=` form of the key would collide with that
-parameter. POST calls may keep the key in `?id=` and send the bot ID in the body (see
-[Authentication](authentication.md#api-key)).
+```bash
+AUTH="Authorization: Bearer 3f9a1c…b07e"
 
-Every response is HTTP 200 with `Content-Type: application/json`. Success or failure
-is signalled by the `status` field in the body, not by the HTTP code. An error always
-comes back as `{"status":"error","error":"<code>"}`.
+# 1. Connect the bot and note data.id from the response
+curl -H "$AUTH" "https://my.altercpa.top/api/bots/add.json" \
+     -d "token=1234567890:AABBCCdd…"
+
+# 2. Make the bot an administrator of the channel or group in Telegram
+
+# 3. Get the chat ID
+curl -H "$AUTH" "https://my.altercpa.top/api/bots/chats.json?id=7"
+```
+
+Then pass the bot and chat IDs to [campaign creation](campaigns.md#camp-add).
+
+In GET calls that take a bot `id`, pass the key in the header: the `?id=` parameter is already taken
+([details](authentication.md#api-key)). Common errors are described in
+[Authentication & conventions](authentication.md#errors).
 
 ---
 
@@ -25,11 +33,7 @@ comes back as `{"status":"error","error":"<code>"}`.
 
 `GET /api/bots/list.json`
 
-Returns the bots connected to your account, sorted newest to oldest. Soft-deleted bots
-(status `3`) are excluded from the list. When the list is opened, bot names and
-`@username`s are synced in the background with Telegram (at most one sweep per user
-every 5 minutes), so a bot renamed in Telegram is picked up without a manual
-reconnect.
+Returns your bots, newest first, without disconnected ones. No parameters.
 
 ```json
 {
@@ -38,8 +42,8 @@ reconnect.
     {
       "id": 7,
       "tg": 7123456789,
-      "username": "mytrackbot",
-      "name": "My Tracking Bot",
+      "username": "YourBot",
+      "name": "Your Bot",
       "status": 0,
       "created": 1746100800,
       "default_campaign": 0
@@ -48,23 +52,28 @@ reconnect.
 }
 ```
 
-`data` is an array (empty `[]` when there are no bots). The `created` field is Unix
-time in seconds (an integer), not a date string. The `default_campaign` field is the
-id of the [default campaign](bots.md#bots-default) launched when the bot is
-opened without a campaign code; `0` means none is pinned (the newest active campaign is
-used instead).
+| Field | Meaning |
+|---|---|
+| `id` | Bot ID in AlterCPA TOP. The other calls take this one |
+| `tg` | Bot ID in Telegram |
+| `username`, `name` | `@username` without the `@`, and the bot's name |
+| `status` | Status, see below |
+| `created` | When the bot was connected |
+| `default_campaign` | ID of the [default campaign](#bots-default), `0` if none is chosen |
+
+Names are checked against Telegram at most once every 5 minutes. Such a request can take up to 5 seconds longer than usual.
 
 | `status` | Meaning |
 |---|---|
 | `0` | Active |
-| `1` | Disabled |
-| `2` | Token rejected: Telegram no longer accepts it (revoked, or the bot deleted). Connect the bot again with a new token |
-| `4` | Sleep (paused because the subscription lapsed; resumes on renewal) |
-| `5` | Under review: the bot isn't serving (see [Connect a bot](#bots-add)) |
+| `1` | Stopped, does not greet subscribers |
+| `2` | Token rejected: it was revoked or the bot was deleted in Telegram. [Connect the bot](#bots-add) with a new token |
+| `4` | Sleeping: the subscription has ended. Wakes up after payment |
+| `5` | Under review, does not greet subscribers. What to do is described in [Connect a bot](#bots-add) |
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -74,12 +83,11 @@ used instead).
 
 `POST /api/bots/add.json`
 
-Connects a bot by its BotFather token. The token is validated via the Telegram API
-(`getMe`), stored encrypted, and then a webhook is registered to receive updates.
+Connects a bot by its token from @BotFather. The same call replaces a revoked token and brings back a disconnected bot.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `token` | ✓ | Bot token from @BotFather, e.g. `1234567890:AABBCCdd…` |
+| `token` | ✓ | Bot token, for example `1234567890:AABBCCdd…` |
 
 ```json
 {
@@ -87,8 +95,8 @@ Connects a bot by its BotFather token. The token is validated via the Telegram A
   "data": {
     "id": 7,
     "tg": 7123456789,
-    "username": "mytrackbot",
-    "name": "My Tracking Bot",
+    "username": "YourBot",
+    "name": "Your Bot",
     "status": 0,
     "created": 0,
     "default_campaign": 0
@@ -96,29 +104,29 @@ Connects a bot by its BotFather token. The token is validated via the Telegram A
 }
 ```
 
-`created` is not filled in this response (`0`). `status` is normally `0`; `5` means
-the bot was saved but put under review and doesn't greet subscribers. Clean up its
-name and description in Telegram, then connect it again with the same token — the
-review is lifted once the texts are clean.
+`created` and `default_campaign` are always `0` in this response, even for a bot that was already connected. The
+[bots list](#bots-list) returns the real values. The response can take up to 30 seconds, so allow for it in your timeout.
 
-**Recovery on re-adding:** if you previously disconnected this bot and add the same
-token again, the existing record is reactivated (status becomes active) — no duplicate
-is created, and the bot's campaigns are preserved. A token already linked to another
-account is rejected.
+> [!WARNING]
+> **The bot's updates will start coming to us**
+>
+> Connecting replaces the bot's webhook. If the bot already works in another service, that service stops receiving messages.
 
-**New token:** after revoking a token in BotFather, send the new one here. It is the same
-bot, so the same record is updated, the status returns to `0` and its campaigns work
-again.
+**Reconnecting.** A bot is recognised by its Telegram ID, so no duplicate appears: the `id`, campaigns and leads are kept,
+and the status becomes `0`. This works both with the same token and with a new one after the old one was revoked.
+
+**Status `5`.** The bot is connected but has been sent for review. Correct the bot's name, description and commands in
+Telegram and connect it again with the same token. If the status does not change, write to @altercpachat.
 
 | Error | Meaning |
 |---|---|
-| `token` | Token not provided, invalid or revoked (Telegram rejected `getMe`) |
-| `exists` | This Telegram bot is already connected to another account |
-| `quarantine` | Your account is under moderation review: it can't connect a bot it doesn't have, a disconnected one included. Reconnecting a bot from [your list](bots.md#bots-list) works |
-| `webhook` | Token is valid, but webhook registration failed (the new record is rolled back) |
-| `func` | Internal error (token encryption or client construction) |
-| `busy` | More than 20 connection attempts per minute |
-| `db` | Database error |
+| `token` | The token is missing, or Telegram did not confirm it: it is invalid, revoked or Telegram did not respond |
+| `exists` | The bot belongs to another account, even if it was disconnected there |
+| `quarantine` | Your account is under review: you can only connect a bot from [your list](#bots-list) |
+| `webhook` | Telegram accepted the token but not the address for updates. A new bot will not appear in the list; one that was already connected works as before. Retry the request |
+| `busy` | More than 20 attempts per minute, or this bot is being connected right now |
+| `func` | Internal error, contact support |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -128,12 +136,8 @@ again.
 
 `GET /api/bots/chats.json`
 
-Returns the chats where the bot is an administrator, as far as we have been told
-by Telegram, **excluding** chats already occupied by one of your live campaigns (one chat — one
-campaign). It is used as the selection list when creating a campaign: always take the
-chat from here, the API itself doesn't refuse a second campaign on the same chat.
-An empty list is normal (the bot was just added, isn't an admin anywhere, or all its
-chats are already taken).
+Returns the channels and groups where the bot is an administrator and does not have a campaign yet. This is where you get
+`chat` for a [new campaign](campaigns.md#camp-add).
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -148,17 +152,20 @@ chats are already taken).
 }
 ```
 
-`data` is an array, the latest learned chat first (empty `[]` if none is known or all
-chats are already taken). The `type` field is the Telegram chat type string (`channel`,
-`group`, `supergroup`). A chat is listed the moment the connected bot is granted
-administrator rights in it and stays listed while it has them, through disconnecting and
-reconnecting the bot. If an expected chat is missing, take the bot's administrator rights
-away and grant them again, then retry the request.
+`type`: `channel`, `group` or `supergroup`. The most recently added chat comes first. An empty array means that the bot is
+not an administrator anywhere or all its chats are taken.
+
+- **A chat appears** when a connected bot is given administrator rights or they are changed. If the chat you need is
+  missing, remove the rights and grant them again.
+- **A chat is hidden** while this bot has a non-deleted campaign on it, including a paused one. Campaigns of your other
+  bots are not taken into account.
+- **The API does not prevent a second campaign on the same chat**, so take chats only from this list.
 
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided or zero |
-| `access` | The bot does not belong to your account |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -168,8 +175,8 @@ away and grant them again, then retry the request.
 
 `GET /api/bots/campaigns.json`
 
-Returns this bot's campaigns (excluding deleted ones, newest first) — the selection
-list for pinning a [default campaign](bots.md#bots-default).
+Returns the bot's non-deleted campaigns, newest first. It is a short list for choosing the
+[default campaign](#bots-default); the [campaign list](campaigns.md#camp-list) returns all fields.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -179,19 +186,18 @@ list for pinning a [default campaign](bots.md#bots-default).
 {
   "status": "ok",
   "data": [
-    { "id": 42, "name": "Summer promo", "status": 0 }
+    { "id": 5, "name": "Channel, July", "status": 0 }
   ]
 }
 ```
 
-`data` is an array (empty `[]` if the bot has no campaigns). The `status` field matches
-the campaign status (`0` active, `1` paused, etc.).
+`status`: `0` active, `1` paused, `3` sleeping, `4` under review. If there are no campaigns, the array is empty.
 
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided or zero |
-| `access` | The bot does not belong to your account |
-| `db` | Database error |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -201,27 +207,26 @@ the campaign status (`0` active, `1` paused, etc.).
 
 `POST /api/bots/default.json`
 
-Pins the campaign a bot runs when a subscriber opens it **without a campaign code** (a
-plain `/start`). If no campaign is pinned, the bot's newest active campaign is used. The
-pinned campaign must be one of this bot's live (non-deleted) campaigns.
+Chooses the campaign for people who open the bot for the first time without a code in the link, with a plain `/start`. If
+none is chosen or the chosen one is not active at the moment, the bot's newest active campaign is used. A subscriber who
+has already come through a campaign's link sees that campaign's welcome again.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Bot ID |
-| `campaign` | ✓ | Campaign id to pin; `0` clears the pin (falls back to "newest active") |
+| `campaign` | | ID of a non-deleted campaign of this bot. `0` clears the choice, as does a request without this parameter |
 
 ```json
 { "status": "ok" }
 ```
 
-The pin is advisory: if you later pause or delete the pinned campaign, the bot
-gracefully falls back to the newest active one — there's no need to reset the field.
+If you pause the chosen campaign and then resume it, the choice takes effect again by itself.
 
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided or zero |
-| `access` | The bot isn't yours, or the given campaign is not found / not on this bot / deleted |
-| `db` | Database error |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours, or the campaign is deleted or belongs to another bot |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -231,10 +236,7 @@ gracefully falls back to the newest active one — there's no need to reset the 
 
 `POST /api/bots/del.json`
 
-Soft-deletes a bot (status `3`), drops the Telegram webhook (best-effort) and clears
-the cache. The record is retained for history; all leads, journal and statistics
-referencing this bot remain. The bot can be reconnected — the "Recovery on re-adding"
-logic applies.
+Disconnects the bot: it disappears from the list and stops greeting subscribers. Leads, the journal and statistics remain.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -244,11 +246,15 @@ logic applies.
 { "status": "ok" }
 ```
 
+The bot's campaigns are not deleted and keep their status: traffic through their links is not counted, yet they still take
+up slots in the plan limit. [Move them](transfer.md#transfer-move) to another bot or
+[delete them](campaigns.md#camp-del). You can bring the bot back by [reconnecting it](#bots-add).
+
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided or zero |
-| `access` | Record not found or does not belong to your account |
-| `db` | Database error |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -258,10 +264,7 @@ logic applies.
 
 `GET /api/bots/profile.json`
 
-Returns the bot's profile from the Telegram side (name, description and short
-description), querying it directly from the Bot API (`getMyName`, `getMyDescription`,
-`getMyShortDescription`). These fields are not stored in the database — Telegram is the
-source of truth.
+Reads the bot's current name, description and short description from Telegram.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -271,20 +274,22 @@ source of truth.
 {
   "status": "ok",
   "data": {
-    "name": "My Tracking Bot",
-    "description": "This bot greets new subscribers and tracks joins.",
-    "short_description": "Telegram join tracking"
+    "name": "Your Bot",
+    "description": "Press Start to get the link to the channel.",
+    "short_description": "Channel access"
   }
 }
 ```
 
+Subscribers see `description` in an empty chat with the bot and `short_description` in the bot's profile.
+
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided/zero or internal error (token decryption) |
-| `access` | Bot not found or does not belong to your account |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours |
 | `busy` | More than 30 requests per minute |
-| `db` | Database error |
-| `tg` | One of the Bot API requests failed |
+| `tg` | Telegram did not respond or rejected the request, for example because the token was revoked |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -294,34 +299,36 @@ source of truth.
 
 `POST /api/bots/profile.json`
 
-Saves the bot's name, description and short description by sending them to Telegram
-(`setMyName`, `setMyDescription`, `setMyShortDescription`). The new name is also
-mirrored into the bot record, so the [bots list](bots.md#bots-list) reflects the
-change immediately.
+Writes the bot's name, description and short description to Telegram.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Bot ID |
-| `name` | | Bot name. Sent to Telegram as-is and mirrored to the bots list |
-| `description` | | Full bot description |
-| `short_description` | | Short description (the "about" text) |
+| `name` | | Bot name, up to 64 characters in Telegram |
+| `description` | | Description, up to 512 characters |
+| `short_description` | | Short description, up to 120 characters |
 
-All three texts are applied on every call, so send all of them: a field you leave out
-counts as empty and is cleared in Telegram (read the current values with
-[Bot profile](#bots-profile) first). If the new texts are put under review, the call
-still returns `ok` and the bot switches to status `5` in the [bots list](#bots-list).
+> [!WARNING]
+> **Pass all three texts**
+>
+> They are sent on every call. A field you leave out is sent empty and erases the previous text. Read the
+> [current values](#bots-profile) first.
 
 ```json
 { "status": "ok" }
 ```
 
+The texts are sent one after another: name, description, short description. If Telegram rejects one of them, `tg` is
+returned, but those sent before it are already saved. After the call, check the status in the [bots list](#bots-list): `5`
+means the bot was sent for review even though the response was `ok`.
+
 | Error | Meaning |
 |---|---|
-| `func` | Bot ID not provided/zero or internal error (token decryption) |
-| `access` | Bot not found or does not belong to your account |
+| `func` | The bot `id` is missing |
+| `access` | The bot was not found or is not yours |
 | `busy` | More than 20 saves per minute |
-| `db` | Database error |
-| `tg` | One of the Bot API requests failed |
+| `tg` | Telegram rejected one of the texts, for example because it is too long, or did not respond |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -331,27 +338,30 @@ still returns `ok` and the bot switches to status `5` in the [bots list](#bots-l
 
 `POST /api/bots/photo.json`
 
-Accepts an image as part of a multipart form (the `file` field) and sets it as the
-bot's profile photo via Telegram (`setMyProfilePhoto`). The file is passed straight to
-Telegram and stored nowhere. The limit is 5 MiB. Send a JPEG: the file is not converted
-on the way, and Telegram specifies JPG for static profile photos (other formats may
-come back as `tg`). The request is sent as `multipart/form-data`. Up to 20 photo
-uploads per hour per account.
+Sets the bot's profile photo in Telegram. The request is sent as `multipart/form-data`.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `file` | ✓ | Image file (JPEG, up to 5 MiB) |
-| `id` | ✓ | Bot ID (form field) |
+| `file` | ✓ | JPEG image. The whole request is at most 5 MiB |
+| `id` | ✓ | Bot ID, a form field |
+
+```bash
+curl -H "Authorization: Bearer 3f9a1c…b07e" \
+     "https://my.altercpa.top/api/bots/photo.json" \
+     -F id=7 -F file=@avatar.jpg
+```
 
 ```json
 { "status": "ok" }
 ```
 
+The file is not converted: Telegram may refuse another format, in which case `tg` is returned.
+
 | Error | Meaning |
 |---|---|
-| `busy` | More than 20 photo uploads in an hour |
-| `size` | Could not parse the form or the body size exceeds 5 MiB |
-| `func` | Bot ID not provided/zero, the `file` part is missing, or an internal error |
-| `access` | Bot not found or does not belong to your account |
-| `db` | Database error |
-| `tg` | The `setMyProfilePhoto` Bot API request failed |
+| `busy` | More than 20 uploads per hour, failed ones count too |
+| `size` | The request is larger than 5 MiB or was not sent as `multipart/form-data` |
+| `func` | The bot `id` or `file` is missing |
+| `access` | The bot was not found or is not yours |
+| `tg` | Telegram did not accept the photo or did not respond |
+| `db` | Temporary error, retry the request |

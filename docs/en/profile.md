@@ -1,15 +1,22 @@
 # Profile & tracker
 
-View account data, rotate the API key, configure the global postback templates,
-choose the interface language and notifications, and connect the AlterCPA Lite tracker.
+Account data and the settings shared by all campaigns: the API key, global postbacks, notifications, language and the
+AlterCPA Lite connection. Every call works without an active subscription too. The request format and common errors are
+described in [Authentication & conventions](authentication.md).
 
-All responses are **HTTP 200** with `Content-Type: application/json`; the result is
-determined by the `status` field, not the HTTP code. Success is returned as
-`{"status":"ok", …}` with fields **at the top level** (no `data` wrapper); failure as
-`{"status":"error","error":"<code>"}`. Timestamps are Unix-second integers, `0` when
-unset. The shared error codes are described in [Authentication & conventions](authentication.md).
+**Typical task:** before a launch, find out whether the plan is active and whether there are campaign slots left, then set
+the global postback for joins.
 
-Every endpoint on this page works with your API key and does not require a separate subscription.
+```bash
+AUTH="Authorization: Bearer 3f9a1c…b07e"
+
+# active, tariff.campaigns and usage.campaigns
+curl -H "$AUTH" "https://my.altercpa.top/api/profile/info.json"
+
+# the other four templates stay unchanged
+curl -H "$AUTH" "https://my.altercpa.top/api/profile/postbacks.json" \
+     --data-urlencode "approve=https://track.example/postback?click={click}&status=approve"
+```
 
 ---
 
@@ -19,9 +26,8 @@ Every endpoint on this page works with your API key and does not require a separ
 
 `GET /api/profile/info.json`
 
-The full account card: identity, API key, creation and subscription-end dates, the
-granted tariff with its limits and feature flags, current usage, the five global
-postback URL templates, and notification settings.
+Returns the whole account: key, subscription end, plan with its limits, slots in use, global postbacks and notifications.
+No parameters.
 
 ```json
 {
@@ -30,7 +36,7 @@ postback URL templates, and notification settings.
   "login": "johndoe",
   "name": "John Doe",
   "lang": "en",
-  "api_key": "YOUR_API_KEY",
+  "api_key": "3f9a1c…b07e",
   "created": 1751328000,
   "paid_until": 1782950400,
   "active": true,
@@ -51,9 +57,9 @@ postback URL templates, and notification settings.
   "postbacks": {
     "wait": "",
     "hold": "",
-    "approve": "https://www.altercpa.red/postbacks/abc?click={click}&uid={lead}&name={username}&status=approve",
-    "cancel": "https://www.altercpa.red/postbacks/abc?click={click}&uid={lead}&name={username}&status=cancel",
-    "trash": "https://www.altercpa.red/postbacks/abc?click={click}&uid={lead}&name={username}&status=trash"
+    "approve": "https://track.example/postbacks/TOKEN?click={click}&uid={lead}&name={username}&status=approve",
+    "cancel": "https://track.example/postbacks/TOKEN?click={click}&uid={lead}&name={username}&status=cancel",
+    "trash": "https://track.example/postbacks/TOKEN?click={click}&uid={lead}&name={username}&status=trash"
   },
   "notify": {
     "tariff": true,
@@ -62,23 +68,28 @@ postback URL templates, and notification settings.
 }
 ```
 
-`created` is the registration time and `paid_until` the end of the current subscription
-window, both Unix time (`paid_until` is `0` if no plan was ever activated). `active` is
-`true` while that window — paid or free plan — has not expired.
-
-In the `tariff` object: `campaigns` is the campaign limit (`-1` means unlimited),
-`broadcasts` — whether broadcasts are available, `broadcasts_day` — the daily limit on
-manual broadcasts, `screens` — whether multi-screen welcomes are available, `crm` —
-whether CRM is available, `operators` — the CRM operator limit.
-
-`usage.campaigns` is the number of non-deleted campaigns. In the `postbacks` object an
-empty field means the postback for that event is globally disabled. `notify.tariff` —
-whether tariff-expiry warnings are enabled, `notify.leads` — the global toggle for lead
-notifications.
+| Field | Meaning |
+|---|---|
+| `login`, `name` | Username and name from Telegram |
+| `lang` | Interface language: `ru` or `en` |
+| `api_key` | The key without the `{user_id}-` prefix, ready for the `Authorization` header |
+| `created` | Registration time |
+| `paid_until` | End of the subscription; `0` if no plan has been activated yet |
+| `active` | `true` while the subscription is running, including on the free plan. The grace period does not count |
+| `tariff.id`, `tariff.code` | Plan ID and code |
+| `tariff.name` | Name in the account's language |
+| `tariff.campaigns` | Campaign limit, `-1` for unlimited |
+| `tariff.broadcasts` | Whether broadcasts are available |
+| `tariff.broadcasts_day` | Daily limit on manual broadcasts. With `broadcasts: true`, a value of `0` means "unlimited" |
+| `tariff.screens` | Whether message screens and audience protection are available |
+| `tariff.crm`, `tariff.operators` | Whether the CRM is available and how many operator seats it has |
+| `usage.campaigns` | How many slots are in use. All campaigns except deleted ones count, including paused ones |
+| `postbacks` | Global templates. An empty string means there is no global postback for that event |
+| `notify` | Notifications, see [Set notifications](#profile-notify) |
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error while reading the profile |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -88,19 +99,19 @@ notifications.
 
 `POST /api/profile/apikey.json`
 
-Generates a new eternal public API key. The old key stops working immediately. No
-request body is required.
+Issues a new API key. The old one stops working immediately, and so do any unused login links created in
+your Profile. No parameters.
 
 ```json
-{ "status": "ok", "api_key": "NEW_API_KEY" }
+{ "status": "ok", "api_key": "c81d07…5e2f" }
 ```
 
-The `api_key` field contains the bare 40-character token (without the `{user_id}-`
-prefix). For authentication you prepend your ID: `42-NEW_API_KEY`.
+`api_key` contains 40 characters without the prefix. It is ready as is for the `Authorization` header; for the `id`
+parameter, add the account ID: `42-c81d07…5e2f`. Save it from the response: the next request with the old key returns `key`.
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error while updating the key |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -110,30 +121,33 @@ prefix). For authentication you prepend your ID: `42-NEW_API_KEY`.
 
 `POST /api/profile/postbacks.json`
 
-Sets the five global postback URL templates that campaigns use by default. **Partial
-update** — only the supplied fields are written; an omitted field is left unchanged.
-Pass an empty string to clear a template. If no field is supplied, this is a safe no-op
-that returns `{"status":"ok"}`. Each template must be empty or an `http://` / `https://`
-URL of up to 2048 characters; one bad template refuses the whole call.
+Sets the global postback templates. They fire only in campaigns that have no postback URLs of their own:
+if a campaign has at least one, the global ones are not used in it at all.
+Only the fields you pass are changed; an empty string clears a template, and `null` gets `func`.
 
 | Parameter | Description |
 |---|---|
-| `wait` | URL template for the **wait** event (bot link opened) |
-| `hold` | URL template for the **hold** event (join request submitted) |
-| `approve` | URL template for the **approve** event (joined or request approved) |
-| `cancel` | URL template for the **cancel** event (left the chat voluntarily, within the window) |
-| `trash` | URL template for the **trash** event (kick or ban, within the window) |
+| `wait` | URL for the **Start** event: the subscriber opened the bot from the link |
+| `hold` | URL for the **Request** event: a join request was sent |
+| `approve` | URL for the **Approve** event: the subscriber joined or their request was accepted |
+| `cancel` | URL for the **Cancel** event: the subscriber left on their own within the unsubscribe window |
+| `trash` | URL for the **Trash** event: the subscriber was removed or banned within the unsubscribe window |
 
-The available `{macros}` for templates are described in [Tracker integration](https://docs.altercpa.top/en/trackers/).
+A URL starts with `http://` or `https://` and is at most 2048 characters long. If even one does not qualify, none are
+saved. Macros such as `{click}` are listed in the [macro reference](https://docs.altercpa.top/en/trackers/#macro-reference). In a form, encode the
+value (`--data-urlencode` in curl), otherwise an `&` inside the URL cuts it short.
 
 ```json
 { "status": "ok" }
 ```
 
+`ok` is also returned when no field was recognised. You can check what was saved with
+[Profile data](#profile-info), and the sending with a [postback test](leads-stats.md#postback-test).
+
 | Error | Meaning |
 |---|---|
-| `func` | A template is not an `http://` / `https://` URL, or is longer than 2048 characters |
-| `db` | Database error while updating the templates |
+| `func` | One of the URLs does not start with `http://` or `https://`, or is longer than 2048 characters |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -143,15 +157,12 @@ The available `{macros}` for templates are described in [Tracker integration](ht
 
 `POST /api/profile/notify.json`
 
-Sets the notification preferences. **Partial update** — omitted fields are left
-unchanged.
+Turns the notifications sent by the service bot on and off. A field you do not pass is left unchanged.
 
 | Parameter | Description |
 |---|---|
-| `tariff` | bool: `true` = receive tariff-expiry warnings. The payment notification is always sent. |
-| `leads` | bool: `true` = global toggle for lead notifications from all campaigns. |
-
-Boolean values are accepted as `1`/`true`/`yes`/`on` (otherwise off).
+| `tariff` | Reminders that the plan is ending. The message about a successful payment is always sent |
+| `leads` | Lead notifications from all campaigns. `false` turns them off even if they are on in the campaign itself |
 
 ```json
 { "status": "ok" }
@@ -159,7 +170,7 @@ Boolean values are accepted as `1`/`true`/`yes`/`on` (otherwise off).
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error while updating the settings |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -169,11 +180,11 @@ Boolean values are accepted as `1`/`true`/`yes`/`on` (otherwise off).
 
 `POST /api/profile/lang.json`
 
-Sets the interface language. The change applies immediately.
+Changes the language of the web dashboard and the service bot. It also determines the plan names in API responses.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `lang` | ✓ | Exactly `en` or `ru`; any other value is a `func` error |
+| `lang` | ✓ | `en` or `ru`, in lowercase |
 
 ```json
 { "status": "ok", "lang": "ru" }
@@ -182,7 +193,7 @@ Sets the interface language. The change applies immediately.
 | Error | Meaning |
 |---|---|
 | `func` | `lang` is not `en` or `ru` |
-| `db` | Database error while updating |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -192,18 +203,18 @@ Sets the interface language. The change applies immediately.
 
 `GET /api/profile/tracker.json`
 
-Returns the tracker connection status. The saved tracker key is never returned.
+Shows whether an AlterCPA Lite tracker is connected. The tracker key is not returned. This call does not test the
+connection to the tracker.
 
 ```json
-{ "status": "ok", "connected": true, "domain": "www.altercpa.red" }
+{ "status": "ok", "connected": true, "domain": "track.example" }
 ```
 
-`connected` is `true` if the tracker domain is set. `domain` is an empty string when
-the tracker is not connected.
+If no tracker is connected, `connected` is `false` and `domain` is empty.
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error while reading the status |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -213,45 +224,51 @@ the tracker is not connected.
 
 `POST /api/profile/tracker.json`
 
-Connects (or reconnects) or disconnects the AlterCPA Lite tracker. The full guide is in
-[AlterCPA Lite integration](https://docs.altercpa.top/en/trackers/altercpa-lite/).
-
-**Connect:** pass `domain` + `key`. The service validates the credentials by calling
-the tracker's own endpoint `GET /api/tracker/status.json` on the given domain (this
-endpoint belongs to your tracker, not to our API), obtains the postback token, and
-auto-fills all five global postback templates.
-
-**Disconnect:** pass `domain=""`. This clears the tracker domain and key; the postback
-templates are **kept** and continue to fire until you edit or clear them manually.
+Connects AlterCPA Lite or disconnects it. When connecting, we check the key on your tracker and write the five global
+postbacks. Setup from the web dashboard is described in [AlterCPA Lite integration](https://docs.altercpa.top/en/trackers/altercpa-lite/).
 
 | Parameter | Required | Description |
 |---|---|---|
-| `domain` | ✓ | The tracker domain, e.g. `www.altercpa.red` — just the host, without `https://`. Trailing `/` are trimmed. Must not contain `/`, `?` or `#` (otherwise `func`). An empty string means disconnect. |
-| `key` | | The tracker API key (format `{user_id}-{user_api}` on the tracker side). Required when connecting (non-empty domain); an empty key with a non-empty domain is a `func` error. |
+| `domain` | ✓ | Tracker domain without `https://` or a path, for example `track.example`. The tracker must be reachable over HTTPS |
+| `key` | When connecting | API key from the tracker in the form `{user_id}-{user_api}`. This is the AlterCPA Lite key, not the AlterCPA TOP one |
 
-Connect succeeded:
+```bash
+curl -H "Authorization: Bearer 3f9a1c…b07e" \
+     "https://my.altercpa.top/api/profile/tracker.json" \
+     -d domain=track.example -d key=7-a90c44…1d3b
+```
 
 ```json
 {
   "status": "ok",
   "connected": true,
-  "domain": "www.altercpa.red",
-  "postback_sample": "https://www.altercpa.red/postbacks/abc?click={click}&uid={lead}&name={username}&status=approve"
+  "domain": "track.example",
+  "postback_sample": "https://track.example/postbacks/TOKEN?click={click}&uid={lead}&name={username}&status=approve"
 }
 ```
 
-`postback_sample` is the generated postback template for the **approve** event (shown
-on the profile screen as an example of the saved URL).
+`postback_sample` shows the template written for the **Approve** event.
 
-Disconnect succeeded:
+> [!WARNING]
+> **Connecting replaces the global postbacks**
+>
+> All five templates are overwritten, including those you set by hand. If you need them, save them first from
+> [Profile data](#profile-info).
+
+**Disconnecting.** Pass an empty `domain`. A request with no `domain` at all (or with `null`) changes nothing and answers
+`func`. The global postbacks stay and keep being sent until you clear them.
+
+```bash
+curl -H "Authorization: Bearer 3f9a1c…b07e" \
+     "https://my.altercpa.top/api/profile/tracker.json" -d domain=
+```
 
 ```json
 { "status": "ok", "connected": false }
 ```
 
-If the validation request to the tracker fails (domain unreachable, bad credentials, or
-an empty token), the service returns a **success** envelope with an `error` field rather
-than the standard error — the `status` field stays `ok`:
+**The tracker did not respond or rejected the key.** The response comes with `"status": "ok"` and an `error` field, and
+the settings are not changed:
 
 ```json
 { "status": "ok", "error": "connect" }
@@ -259,9 +276,7 @@ than the standard error — the `status` field stays `ok`:
 
 | Error | Meaning |
 |---|---|
-| `func` | The domain contains `/`, `?` or `#`, or no `key` was supplied when connecting |
-| `busy` | The validation-request rate limit was exceeded (15 per minute per user) |
-| `db` | Database error while saving the tracker settings |
-
-In addition, a failed tracker validation returns `{"status":"ok","error":"connect"}`
-(see above) — this is not the standard error envelope.
+| `connect` | Comes with `"status": "ok"`: the domain is unreachable, the key is invalid or this is not AlterCPA Lite |
+| `func` | `domain` is missing, it contains `/`, `?` or `#` (for example, `https://` was included), or `key` is missing |
+| `busy` | More than 15 connection attempts per minute |
+| `db` | Temporary error, retry the request |

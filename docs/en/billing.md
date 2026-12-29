@@ -1,17 +1,26 @@
 # Tariffs & billing
 
-Browse the available tariffs, create and follow a payment through, and read your
-payment history. Payments are processed through AffiCat Pay. For more on tariffs,
-renewal and the grace period, see [Billing & tariffs](https://docs.altercpa.top/en/guide/billing/).
+Calls for renewing and changing the plan: the list with term calculation, payment creation, checking and history. They
+keep working after the subscription ends. You pay on the AffiCat Pay page; the plan rules are described in
+[Billing & tariffs](https://docs.altercpa.top/en/guide/billing/).
 
-Every endpoint in this section requires authentication (your API key, see
-[Profile & API key](profile.md#profile-apikey)). Billing endpoints work
-**without** an active subscription — a lapsed account can still pay for a tariff.
+**Typical task:** renew the plan and wait for the payment to be credited.
 
-Every response is HTTP 200 with `Content-Type: application/json`. Success or failure
-is determined by the `status` field in the body, not by the HTTP code. An error always
-comes back as `{"status":"error","error":"<code>"}`. Time fields are integer Unix
-seconds (`0` when unset), not date strings.
+```bash
+AUTH="Authorization: Bearer 3f9a1c…b07e"
+
+# 1. Choose a plan and note its id
+curl -H "$AUTH" "https://my.altercpa.top/api/tariff/list.json"
+
+# 2. Create a payment and open the url from the response in a browser
+curl -H "$AUTH" "https://my.altercpa.top/api/tariff/buy.json" -d tariff=2
+
+# 3. After paying, ask every few seconds until paid becomes true
+curl -H "$AUTH" "https://my.altercpa.top/api/pay/check?uid=55"
+```
+
+The payment ID is called `pay_id` in responses, `uid` in parameters and `id` in the [history](#pay-list): it is the same
+number. Common errors are described in [Authentication & conventions](authentication.md#errors).
 
 ---
 
@@ -21,10 +30,10 @@ seconds (`0` when unset), not date strings.
 
 `GET /api/tariff/list.json`
 
-Returns all active tariffs in the order set by the administrator. Each card is
-annotated with a charge preview (proration): how many days buying this particular
-tariff right now would grant, taking the remainder of the current subscription into
-account. The example below is shortened — the real response lists every plan on sale.
+Returns the plans available for purchase and calculates for each one how long the subscription would last if you paid for
+it now. No parameters.
+
+The example is shortened. The account in it has 6 days of the **Kitty** plan left:
 
 ```json
 {
@@ -60,9 +69,9 @@ account. The example below is shortened — the real response lists every plan o
       "screens": true,
       "crm": false,
       "operators": 0,
-      "until": 1751284800,
-      "get_days": 33,
-      "credit_days": 3
+      "until": 1749211200,
+      "get_days": 36,
+      "credit_days": 6
     },
     {
       "id": 5,
@@ -77,7 +86,7 @@ account. The example below is shortened — the real response lists every plan o
       "screens": true,
       "crm": true,
       "operators": 15,
-      "until": 1751284800,
+      "until": 1748784960,
       "get_days": 31,
       "credit_days": 1
     }
@@ -85,29 +94,27 @@ account. The example below is shortened — the real response lists every plan o
 }
 ```
 
-`data` is an array (empty `[]` when there are no tariffs).
-
 | Field | Meaning |
 |---|---|
-| `id` | Numeric tariff identifier. This is what you pass to [tariff/buy](billing.md#tariff-buy) |
-| `code` | Machine code of the tariff |
-| `name` | Tariff name, localised to the user's language. The English name is returned only when the language is `en` and the tariff has its English field filled in; otherwise the Russian name is returned (Russian is the default) |
-| `campaigns` | Campaign limit; `-1` means unlimited |
-| `price_usd` | Price in USD |
-| `price_rub` | Price in RUB |
-| `days` | Subscription term in days |
+| `id` | Plan ID, taken by the [purchase](#tariff-buy) call |
+| `code` | Plan code |
+| `name` | Name in the [account's language](profile.md#profile-lang) |
+| `campaigns` | Campaign limit, `-1` for unlimited |
+| `price_usd`, `price_rub` | Price in US dollars and in roubles. The currency is chosen on the payment page |
+| `days` | Plan term in days |
 | `broadcasts` | Whether broadcasts are available |
-| `broadcasts_day` | Daily broadcast message limit (`0` when broadcasts are unavailable) |
-| `screens` | Whether multi-screen welcomes are available |
-| `crm` | Whether the operator CRM chat is available |
-| `operators` | Number of CRM operator seats (`0` when CRM is unavailable) |
-| `until` | Projected subscription expiry if you buy the tariff now (Unix time) |
-| `get_days` | Total number of days the purchase would grant, accounting for the remainder of the current subscription |
-| `credit_days` | How many of those days are credited from the current subscription's remainder (proration) |
+| `broadcasts_day` | Daily limit on manual broadcasts. With `broadcasts: true`, a value of `0` means "unlimited" |
+| `screens` | Whether message screens and audience protection are available |
+| `crm`, `operators` | Whether the CRM is available and how many operator seats it has |
+| `until` | When the subscription would end if you bought the plan now |
+| `get_days` | How many full days that makes, including the credited remainder |
+| `credit_days` | How many of those full days are credited for the remainder of the current subscription |
+
+For the free plan, `until` shows the calculated date even if [you cannot take it now](#tariff-buy).
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -117,16 +124,13 @@ account. The example below is shortened — the real response lists every plan o
 
 `POST /api/tariff/buy.json`
 
-Creates a payment for a tariff. A paid tariff creates an invoice in AffiCat Pay and
-returns the payment-page URL — redirect the user to it. A free tariff (price `0` in
-both currencies) is activated instantly, without contacting the gateway, and no URL
-is returned.
+Creates a payment and returns a link to the payment page. The free plan is activated immediately.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `tariff` | ✓ | Numeric tariff identifier — the `id` field from the [tariff list](billing.md#tariff-list). This is a number, not the machine code |
+| `tariff` | ✓ | Numeric `id` from the [tariff list](#tariff-list), not the code |
 
-Paid tariff — the response contains `pay_id` and the payment-page `url`:
+Paid plan:
 
 ```json
 {
@@ -136,7 +140,7 @@ Paid tariff — the response contains `pay_id` and the payment-page `url`:
 }
 ```
 
-Free tariff — the invoice is marked paid right away, no URL is needed:
+Free plan:
 
 ```json
 {
@@ -147,28 +151,26 @@ Free tariff — the invoice is marked paid right away, no URL is needed:
 }
 ```
 
-`url` is an opaque link to the payment page returned by the gateway; the exact host
-may differ, so do not hard-code it.
+Open `url` as is, do not build it yourself. The subscription is extended when AffiCat confirms the payment. The service bot
+sends a message about it, and a script can see it through [pay/check](#pay-check). Every call creates a separate payment; to
+return to an unpaid one, use [pay/resume](#pay-resume).
 
-After payment, the subscription is extended automatically once the gateway confirms
-the payment. Payment can also be confirmed via [pay/check](billing.md#pay-check)
-when the user returns from the payment page — both paths are idempotent.
+**How the term is calculated:**
 
-**Stacking.** Renewing the same paid plan adds the new term on top of the current
-expiry date. Switching to another paid plan counts from today: the new term plus the
-value of your unused paid time, converted into days of the new plan (see the
-`get_days`/`credit_days` fields). Time left on a free plan is not carried over. A free
-tariff is set from today and does not stack, so it would override a still-running paid
-period — that switch is blocked (error `active`, see below).
+- the same paid plan: the new term is added to the current end date;
+- a different paid plan: the term runs from today, and the remainder is converted into days of the new plan by price;
+- the remainder of a free plan is not carried over;
+- the free plan always counts from today. While a paid plan has more than 5 days left, the API answers `active` so that you
+  do not lose the time you paid for.
 
 | Error | Meaning |
 |---|---|
-| `func` | The `tariff` parameter is missing, equals `0`, or points to a non-existent/hidden tariff |
-| `busy` | Invoice-creation limit exceeded (no more than 20 per 60 seconds per user) |
-| `active` | An attempt to take a **free** tariff while a running paid plan has more than 5 days left. Paid renewals/switches are not blocked by this rule |
-| `quarantine` | The free tariff is not available to this account while it is under moderation review |
-| `pay` | Failed to create the invoice in AffiCat Pay (the dangling invoice is marked failed) |
-| `db` | Database error |
+| `func` | `tariff` is missing or no such plan is on sale |
+| `busy` | More than 20 payments per minute, together with [pay/resume](#pay-resume) |
+| `active` | The free plan is unavailable: the paid one has more than 5 days left |
+| `quarantine` | The free plan is unavailable while the account is under review. You can buy a paid one |
+| `pay` | AffiCat did not create the invoice. The payment stays in the history with status `2`; repeat the purchase |
+| `db` | Temporary error. Check the [history](#pay-list) before retrying the request |
 
 ---
 
@@ -178,15 +180,11 @@ period — that switch is blocked (error `active`, see below).
 
 `POST /api/pay/resume`
 
-Reopens the payment page for your own unfinished (pending) payment and returns its
-URL. Lets you complete an abandoned payment without creating a duplicate: the gateway
-matches the invoice by store and `uid`, so the same `pay_id` leads to the same form
-(an unpaid invoice is dropped by the gateway after 7 days; resuming then issues a new
-one). Resuming moves the payment's `created` date to now.
+Returns the payment link for a payment that is awaiting payment, so that you do not create a second one.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `uid` | ✓ | The `pay_id` of an existing pending payment that belongs to you |
+| `uid` | ✓ | `pay_id` of your pending payment |
 
 ```json
 {
@@ -196,15 +194,18 @@ one). Resuming moves the payment's `created` date to now.
 }
 ```
 
+AffiCat keeps an unpaid invoice for 7 days; after that, resuming issues a new one with the same `pay_id`. The `created`
+date in the history changes to the current one.
+
 | Error | Meaning |
 |---|---|
-| `func` | The `uid` parameter is missing/equals `0`, or the payment is for a free tariff that never had a payment form |
-| `busy` | Invoice-creation limit exceeded (shared with [tariff/buy](billing.md#tariff-buy): 20 per 60 seconds) |
-| `access` | Payment not found or belongs to another user |
-| `status` | The payment is no longer pending (paid, cancelled or refunded) — there is nothing to resume |
-| `price` | The plan's price has changed (or the plan was withdrawn) since the invoice was created — start a new purchase with [tariff/buy](billing.md#tariff-buy) |
-| `pay` | Failed to reopen the invoice in AffiCat Pay |
-| `db` | Database error |
+| `func` | `uid` is missing, or the payment is for the free plan |
+| `busy` | More than 20 payments per minute, together with [tariff/buy](#tariff-buy) |
+| `access` | The payment was not found or is not yours |
+| `status` | The payment is no longer pending: it is paid, cancelled or refunded |
+| `price` | The plan's price has changed or the plan is no longer on sale. [Create a payment](#tariff-buy) again |
+| `pay` | AffiCat did not return the invoice, retry the request |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -214,15 +215,14 @@ one). Resuming moves the payment's `created` date to now.
 
 `POST /api/pay/cancel`
 
-Marks your own pending payment as failed (status `2`) — the "Cancel" action for an
-abandoned invoice on the billing screen. Before cancelling, the service asks AffiCat
-about the invoice: if it turns out to be paid already, the payment is accepted instead
-and the response carries `"paid": true`. A cancelled invoice is never turned into a
-paid one later — if money still arrives for it, contact support.
+Cancels a payment that is awaiting payment: it gets status `2` in the history. We ask AffiCat first, and if the money has
+already arrived, the payment is credited rather than cancelled.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `uid` | ✓ | The `pay_id` of your own pending payment |
+| `uid` | ✓ | `pay_id` of your pending payment |
+
+The payment is cancelled:
 
 ```json
 {
@@ -231,7 +231,7 @@ paid one later — if money still arrives for it, contact support.
 }
 ```
 
-The invoice had been paid after all, so it was accepted rather than cancelled:
+The payment turned out to be paid and was credited:
 
 ```json
 {
@@ -241,13 +241,19 @@ The invoice had been paid after all, so it was accepted rather than cancelled:
 }
 ```
 
+> [!WARNING]
+> **Do not pay a cancelled invoice**
+>
+> The payment page may stay open, but such a payment does not extend the subscription. If the money has been sent anyway,
+> contact support.
+
 | Error | Meaning |
 |---|---|
-| `func` | The `uid` parameter is missing or equals `0` |
-| `access` | Payment not found, belongs to another user, or is no longer pending |
-| `busy` | More than 20 cancellations per 60 seconds |
-| `pay` | AffiCat reports the invoice paid, but it could not be applied — contact support |
-| `db` | Database error |
+| `func` | `uid` is missing |
+| `access` | The payment was not found, is not yours or is no longer pending |
+| `busy` | More than 20 cancellations per minute |
+| `pay` | The invoice is paid but not credited. Contact support |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -257,14 +263,12 @@ The invoice had been paid after all, so it was accepted rather than cancelled:
 
 `GET /api/pay/check`
 
-Pull-confirmation of your own payment when returning from the payment page. If the
-payment is already paid, returns `paid: true`; otherwise it polls AffiCat and, if the
-invoice is paid, accepts it (extends the subscription). Called automatically on return
-and idempotent with the push postback.
+Checks whether a payment has been made. If AffiCat has already received the money but the subscription has not been
+extended yet, this call extends it. It is safe to repeat: a payment is never credited twice.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `uid` | ✓ | The `pay_id` of your own payment (the gateway appends it to the return URL) |
+| `uid` | ✓ | `pay_id` of your payment |
 
 ```json
 {
@@ -273,15 +277,16 @@ and idempotent with the push postback.
 }
 ```
 
-`paid` is `false` if the gateway still reports the invoice as unpaid.
+`paid: false` means that the money has not arrived yet or the payment was [refunded](#pay-list). One request every 4-5
+seconds is enough.
 
 | Error | Meaning |
 |---|---|
-| `func` | The `uid` parameter is missing or equals `0` |
-| `access` | Payment not found or belongs to another user |
-| `busy` | More than 60 status checks per 60 seconds (checks of an already paid payment do not count) |
-| `pay` | Failed to query AffiCat for the invoice status, or the invoice is paid but could not be applied (contact support) |
-| `db` | Database error |
+| `func` | `uid` is missing |
+| `access` | The payment was not found or is not yours |
+| `busy` | More than 60 checks per minute. Checks of a paid or refunded payment do not count |
+| `pay` | AffiCat did not respond, retry later. If the error persists and the money has been charged, contact support |
+| `db` | Temporary error, retry the request |
 
 ---
 
@@ -291,13 +296,12 @@ and idempotent with the push postback.
 
 `GET /api/pay/list.json`
 
-Returns your payment history, newest first, with pagination. Internal settlement data
-(settled cash, currency, metadata) is not exposed.
+Returns your payments, newest first, including free plan activations.
 
 | Parameter | Required | Description |
 |---|---|---|
-| `limit` | | Page size; defaults to `50`, maximum `200` |
-| `offset` | | Offset from the start; values below `0` are clamped to `0` |
+| `limit` | | How many records to return: `50` by default, at most `200` |
+| `offset` | | How many records to skip, `0` by default |
 
 ```json
 {
@@ -316,18 +320,22 @@ Returns your payment history, newest first, with pagination. Internal settlement
 }
 ```
 
-`data` is an array (empty `[]` when there are no payments). The `tariff` field is the
-numeric tariff identifier (not a code or a name). The `created` and `paid` fields are
-Unix time in seconds; `created` is when the invoice was issued or last resumed, and
-`paid` is `0` for pending and unpaid invoices.
+| Field | Meaning |
+|---|---|
+| `id` | Payment ID, the same as `pay_id` and `uid` |
+| `tariff` | Plan `id` |
+| `usd`, `rub` | The invoice price in both currencies, not the amount charged. Both are `0` if the plan was activated for free |
+| `status` | Status, see below |
+| `created` | When the invoice was created or last resumed |
+| `paid` | When the payment was credited, `0` if it was not |
 
 | `status` | Meaning |
 |---|---|
-| `0` | Pending — the invoice is created, payment not confirmed |
+| `0` | Awaiting payment. It is not cancelled automatically, only when you [cancel it](#pay-cancel) |
 | `1` | Paid |
-| `2` | Failed or cancelled — rejected by the gateway, cancelled by the user, or abandoned |
+| `2` | Cancelled, or the invoice could not be created |
 | `3` | Refunded |
 
 | Error | Meaning |
 |---|---|
-| `db` | Database error |
+| `db` | Temporary error, retry the request |

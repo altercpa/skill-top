@@ -82,8 +82,11 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
   duplicate); both are fixed after creation. Status `4` (campaign) / `5` (bot) = under review; bot `2` = Telegram rejects
   its token, send a new one to `bots/add`.
 - Media: `media/upload` (multipart `file`) first, then `media`+`media_type` (`1` photo, `2` video); `""` removes. One
-  upload per place; repeating the current value is harmless; error `media` = the file is gone, upload it again.
+  upload fits several places for 48 hours (use the upload's own `media` value, not one read from a saved campaign or screen);
+  repeating the current value is harmless; error `media` = the file is gone, upload it again.
+  `crm/template` with `media` needs its `media_type` too.
 - Transfer: `leads` defaults to `0` = ALL leads deleted for good; pass `leads=1`. Run `transfer/resolve` first.
+  `leads` and `keep_postbacks` take `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`, anything else is `func`.
   `keep_postbacks` defaults to `false`: the campaigns' own postback URLs are cleared (with a bot, its custom events also
   lose their URL and are disabled); `true` keeps them, visible to the recipient, tokens included. `bot`/`camp` never carry
   the tracker flow over. The postback log of handed-over leads follows only with `keep_postbacks=true`.
@@ -93,10 +96,11 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
   `camp/cas`, `crm/bot`.
 - `func` also means: campaign `name`/`button`, screen `name` or button `label` over 128 characters, a campaign or
   button `link` or a postback URL over 2048, a postback URL (global, campaign, event) that is not `http(s)`, an empty
-  button `label` or event `url`.
-- Text is 4096, with media 1024. Campaign and screen add/edit return `caption` only for a text over 1024 with media
-  attached (a text without media is not length-checked there). `long` covers both limits (`broadcast/edit`, enabling a
-  triggered block).
+  button `label` or event `url`, a `media_type` or `notify_level` outside its list, `camp/broadcast` or `camp/btest`
+  without `status`, a `status`/`action` filter that is not a numeric code (empty = no filter), and a `bots`/`campaigns`
+  value in `stats/report*` that is not an ID.
+- Text is 4096, with media 1024. Campaign and screen add/edit return `long` over 4096 without media and `caption` over
+  1024 with media attached. `long` covers both limits on `broadcast/edit` and on enabling a triggered block.
 - `held` = frozen by moderation (e.g. screens mode, enabling a block, group cleanup, transfer).
 - `quarantine` = account under moderation review: no new bot (`bots/add` for one you don't have; reconnecting a listed
   bot works) and no free plan (`tariff/buy`). On `transfer/bot` it is about the recipient: under review or blocked.

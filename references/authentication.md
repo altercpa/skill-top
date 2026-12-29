@@ -1,61 +1,51 @@
 # Authentication & conventions
 
-This page describes the conventions every other API section relies on: how to
-authenticate, how the response format is structured, and which system errors any
-endpoint may return.
+The rules shared by every API section: how to pass the key, send parameters, parse the response and understand an error.
+Read this page before your first request; the other pages do not repeat these rules.
 
 <a id="auth"></a>
 
 ## Authentication
 
-A request can be authenticated in two ways; both resolve to the same user and go
-through the same ban check.
+Every request is authenticated with an API key. The key gives access to the account's data, bots and billing: keep it on
+your server, never put it in page code and never publish it.
 
 <a id="api-key"></a>
 
 ### API key (scripts, recommended)
 
-Your permanent API key lives in [Profile → API key](https://docs.altercpa.top/en/guide/profile/).
-Format: `{user_id}-{user_api}`, for example `42-d3adb33f…`.
+The key is in your [Profile](https://docs.altercpa.top/en/guide/profile/#api-key) and is written as `{user_id}-{user_api}`: the account ID,
+a hyphen and 40 hexadecimal characters, for example `42-3f9a1c…b07e`. There are two ways to pass it.
 
-Pass it as the query parameter `id` (on GET and POST alike; the query string is
-read even when the request body is JSON). Many calls also take an `id` of their own
-(a bot, campaign, broadcast, screen, team and so on). On a **POST**, put that
-resource `id` in the request body and keep the key in the query string. A **GET**
-carries both in the query string, so authenticate it with the `Authorization` header
-described below.
+**The `Authorization` header** works for every call. It takes only the key itself, without `42-`:
 
 ```bash
-curl "https://my.altercpa.top/api/profile/info.json?id=42-d3adb33f…"
-```
-
-Or in the `Authorization` header as a Bearer token (in this case only the key
-itself is passed, without `{user_id}-`):
-
-```bash
-curl -H "Authorization: Bearer d3adb33f…" \
-     "https://my.altercpa.top/api/profile/info.json"
-```
-
-The header works on every endpoint, so it is the safest choice for scripts:
-
-```bash
-curl -H "Authorization: Bearer d3adb33f…" \
+curl -H "Authorization: Bearer 3f9a1c…b07e" \
      "https://my.altercpa.top/api/camp/get.json?id=5"
 ```
 
-When the `id` parameter has the form `{user_id}-{user_api}`, it is treated
-**only** as an API key, and `user_id` must match the key's owner — otherwise the
-`key` error is returned. If `id` does not look like `{user_id}-{user_api}` (for
-example, it is a resource identifier), it is ignored for authentication and the
-Bearer token from the header is applied instead.
+**The `id` parameter** in the query string takes the whole key:
 
-The API key never expires. You can rotate it in your [Profile](https://docs.altercpa.top/en/guide/profile/)
-or via [`profile/apikey`](profile.md#profile-apikey); the old key stops
-working immediately.
+```bash
+curl "https://my.altercpa.top/api/profile/info.json?id=42-3f9a1c…b07e"
+```
 
-The dashboard signs in through Telegram and uses its own session token; for
-programmatic access, use the API key above.
+Many calls take an `id` of their own: a bot, campaign or broadcast. So whether the parameter works depends on the method:
+
+- **POST**: the key goes in the query string, the object's `id` in the body. They do not interfere.
+- **GET** with its own `id`: both values cannot fit in one parameter, so use the header.
+
+```bash
+curl "https://my.altercpa.top/api/camp/pause.json?id=42-3f9a1c…b07e" \
+     -d id=5 -d pause=1
+```
+
+If the `id` in the query string looks like a key (a number, a hyphen, anything after it), only it is checked and the
+header is ignored. The account ID must match the key's owner, otherwise `key` is returned. An ordinary numeric `id`
+does not affect authentication.
+
+The key never expires. You can change it in your Profile or with
+[`profile/apikey`](profile.md#profile-apikey); the old key stops working immediately.
 
 ---
 
@@ -63,43 +53,78 @@ programmatic access, use the API key above.
 
 ## Conventions
 
-- **GET to read, POST to write.** Two GET calls also change something:
-  [`transfer/token`](transfer.md#transfer-token) creates the token on first
-  use, and [`pay/check`](billing.md#pay-check) can confirm a payment.
-- Every response is **HTTP 200** with `Content-Type: application/json`, regardless
-  of the outcome. Check the `status` field, not the HTTP code. The exceptions:
-  CSV downloads are `text/csv`, and an unknown path or a wrong method gets a
-  plain-text `404` / `405`.
-- A successful response is almost always **flat**: fields sit at the top level
-  next to `"status": "ok"`.
+<a id="request"></a>
 
-  ```json
-  { "status": "ok", "id": 42, "api_key": "42-d3adb33f…" }
-  ```
+### Request
 
-- Some endpoints (typically lists) wrap their payload in a `data` key:
+- **GET reads, POST changes.** There are two exceptions: [`transfer/token`](transfer.md#transfer-token) creates the
+  token on the first call, and [`pay/check`](billing.md#pay-check) can credit a payment.
+- **The POST body** is JSON (`Content-Type: application/json`) or a form (`application/x-www-form-urlencoded`), up to
+  1 MiB. Files are uploaded as `multipart/form-data` and have their own limits.
+- When names match, the value in the body takes precedence over the one in the query string.
+- **Booleans**: `true`, `1`, `yes` and `on` mean yes, anything else means no. The `leads` and `keep_postbacks` switches of
+  a [transfer](transfer.md#how-it-works) are stricter: an unrecognised value is `func`.
+- **ID lists**: a JSON array or a comma-separated string, up to 500 values; the rest are dropped.
+- **Paths** end in `.json`, exports in `.csv`. `pay/resume`, `pay/cancel` and `pay/check` have no extension.
 
-  ```json
-  { "status": "ok", "data": [ … ] }
-  ```
+> [!WARNING]
+> **Check the `Content-Type` header**
+>
+> The API answers malformed JSON with `func` and does nothing. JSON sent without the `Content-Type: application/json`
+> header is treated as a request with no parameters: usually that is `func`, but a call where every field is optional
+> answers `ok` and changes nothing.
 
-  Which format a given endpoint uses is indicated in its response example.
-- An error is always flat:
+<a id="response"></a>
 
-  ```json
-  { "status": "error", "error": "code" }
-  ```
+### Response
 
-- Timestamps in responses are integers (Unix seconds); `0` means the value is not
-  set.
-- Most endpoints end in `.json` (for example `profile/info.json`). CSV downloads
-  end in `.csv`, and `pay/resume`, `pay/cancel` and `pay/check` have no suffix.
-- The body of POST requests may be JSON (`Content-Type: application/json`) or
-  form-encoded (`application/x-www-form-urlencoded`). With a JSON body, its values
-  take precedence over query parameters of the same name. The body size is limited
-  to 1 MiB (except for file uploads, which have a separate limit).
-- The `?id=` authentication parameter is always passed in the **query string**,
-  even for POST endpoints.
+The response comes with **HTTP 200** and `Content-Type: application/json` on both success and error. Look at the `status`
+field.
+
+Most often the fields are at the top level:
+
+```json
+{ "status": "ok", "api_key": "3f9a1c…b07e" }
+```
+
+Lists and some objects come inside `data`:
+
+```json
+{ "status": "ok", "data": [ … ] }
+```
+
+Each call's example shows its response format. An error always looks the same:
+
+```json
+{ "status": "error", "error": "func" }
+```
+
+- **A failure on the tracker side** comes as `"status": "ok"` with an `error` field. This is how
+  [connecting a tracker](profile.md#profile-tracker-set) and the [flow](campaigns.md#camp-flow) calls respond.
+- **Time** is in Unix seconds; `0` means "not set".
+- **Telegram chat and user IDs** do not fit in 32 bits; for groups and channels they are negative.
+- **CSV** is served as `text/csv`. An unknown path and a wrong method get a plain-text `404` or `405`.
+
+A response check that covers both kinds of error:
+
+```python
+import requests
+
+def top(method, path, **params):
+    r = requests.request(
+        method, f"https://my.altercpa.top/api/{path}",
+        headers={"Authorization": "Bearer 3f9a1c…b07e"},
+        params=params if method == "GET" else None,
+        json=params if method == "POST" else None,
+        timeout=40)
+    r.raise_for_status()
+    body = r.json()
+    if body.get("error"):
+        raise RuntimeError(f"{path}: {body['error']}")
+    return body
+
+print(top("GET", "bots/list.json")["data"])
+```
 
 ---
 
@@ -107,25 +132,23 @@ programmatic access, use the API key above.
 
 ## System errors
 
-These errors may be returned by any authenticated endpoint.
+Codes shared by all sections. `key`, `ban` and `db` are possible in any call, the others where they apply.
 
 | Error | Meaning |
 |---|---|
-| `key` | Missing or invalid API key |
-| `access` | Authentication succeeded, but the resource is not yours or does not exist |
-| `ban` | The account is blocked |
+| `key` | The key is missing, invalid or has already been changed |
+| `ban` | The account is blocked or deleted |
+| `unpaid` | The subscription has ended and the grace period is over |
+| `access` | The key is valid, but the object is not yours or does not exist |
 | `func` | A required parameter is missing or invalid |
-| `db` | Database error — retry; if the problem persists, contact support |
-| `unpaid` | The subscription has expired and the grace period has ended |
-| `limit` | A tariff or quota limit has been exceeded |
-| `busy` | Too many requests to a rate-limited endpoint — wait a minute and retry (limits are listed with the endpoints) |
+| `limit` | A plan limit or a maximum count has been reached |
+| `busy` | Requests are too frequent, or the same operation is already running. Wait a minute, or up to an hour for file uploads |
+| `held` | The bot or campaign is under review, the action is unavailable |
+| `db` | Temporary error, retry the request. If it persists, contact support |
 
-Errors specific to particular endpoints (`exists`, `token`, `webhook`,
-`unreachable`, …) are described on the corresponding pages.
+Codes of individual calls (`exists`, `token`, `webhook`, `price` and others) are described next to them.
 
-**Grace period:** when a subscription lapses, the public API keeps working for a
-grace window (currently 7 days, though the operator can change this period); after
-that, authenticated product endpoints return `unpaid`. Profile, billing, the
-transfer-token calls and CRM management keep working throughout, so that an
-expired account can still check its status and renew the subscription. The full transition rules are in
-[Billing & tariffs](https://docs.altercpa.top/en/guide/billing/).
+**Grace period.** The web dashboard closes as soon as the subscription ends, while the API keeps working with your key for
+7 more days and then answers `unpaid`. Without a subscription you still have the profile, billing, CRM management, the
+transfer token and recipient lookup, so you can always check the status and renew the plan. What happens to bots and
+campaigns is described in [Billing & tariffs](https://docs.altercpa.top/en/guide/billing/#what-happens-when-your-plan-expires).

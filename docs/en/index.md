@@ -1,37 +1,65 @@
 # User API
 
-The AlterCPA TOP public API lets you manage bots and campaigns, pull statistics,
-export leads, and handle billing — programmatically. It exposes the **same surface
-the dashboard uses**, so everything you can do in the UI you can script.
+The AlterCPA TOP API lets your scripts manage bots, campaigns and broadcasts, and read leads and statistics.
+The web dashboard runs on the same API, so your key sees the same data and settings you do. The API is included in
+every plan and needs no separate activation.
 
 **Base URL:** `https://my.altercpa.top/api`
 
+<a id="quick-start"></a>
+
 ## Quick start
 
+Copy the key from your [Profile](https://docs.altercpa.top/en/guide/profile/#api-key). It consists of the account ID and the key itself:
+`42-3f9a1c…b07e`. The `Authorization` header takes only the part after the hyphen.
+
 ```bash
-curl "https://my.altercpa.top/api/profile/info.json?id=42-d3adb33f…"
+TOP="https://my.altercpa.top/api"
+AUTH="Authorization: Bearer 3f9a1c…b07e"
+```
+
+**1. Check the key.** The response contains your account, plan and subscription end date.
+
+```bash
+curl -H "$AUTH" "$TOP/profile/info.json"
 ```
 
 ```json
-{ "status": "ok", "id": 42, "name": "John Doe", … }
+{ "status": "ok", "id": 42, "name": "John Doe", "active": true, … }
 ```
 
-Replace `42-d3adb33f…` with your `{user_id}-{user_api}` key from
-[Profile → API key](https://docs.altercpa.top/en/guide/profile/). See
-[Authentication & conventions](authentication.md) for all auth options and
-the full response envelope. Note that GET endpoints which take an `id` of their own
-(such as `camp/get.json?id=5`) need the key in the `Authorization` header.
+**2. Get the list of campaigns** and take the `id` of the one you need.
+
+```bash
+curl -H "$AUTH" "$TOP/camp/list.json"
+```
+
+```json
+{ "status": "ok", "data": [ { "id": 5, "name": "Channel, July", … } ] }
+```
+
+**3. Export its approved leads to CSV.** `status=2` keeps only leads in the **Approve** status (`approve`).
+
+```bash
+curl -H "$AUTH" -o leads.csv "$TOP/leads/export.csv?campaign=5&status=2"
+```
+
+Judge success by the `status` field in the response body, not by the HTTP code: errors also come with code 200. The key
+can also be passed as the parameter `?id=42-3f9a1c…b07e`, but that name clashes with the `id` of a bot or campaign.
+[Authentication & conventions](authentication.md#api-key) explains when to use which method.
+
+<a id="sections"></a>
 
 ## Sections
 
 | Section | What you can do |
 |---|---|
-| [Authentication & conventions](authentication.md) | Auth methods, JSON envelope, common errors |
-| [Profile & tracker](profile.md) | Read account info, rotate API key, set global postbacks, notifications and language, connect a tracker |
-| [Bots](bots.md) | List, connect, fetch admin chats, disconnect |
-| [Campaigns, screens & media](campaigns.md) | Full CRUD, fetch deep link, pause/resume, welcome screens and media, anti-spam guard and group cleanup |
-| [Broadcasts](broadcasts.md) | Configure triggered follow-ups, create and run manual broadcasts |
-| [CRM: teams & operators](crm.md) | Teams, operators, templates, custom events and CRM stats |
-| [Leads, journal & stats](leads-stats.md) | Per-status summary, export conversions to CSV, browse chat activity, campaign leaderboard, grouped reports |
-| [Transfer](transfer.md) | Hand bots or campaigns to another account, move a campaign between your bots |
-| [Tariffs & billing](billing.md) | List plans, start a payment, resume and cancel payments, view payment history |
+| [Authentication & conventions](authentication.md) | Pass the key, parse the response, handle common errors |
+| [Profile & tracker](profile.md) | Read the plan and its limits, change the key, set global postbacks, notifications and language, connect AlterCPA Lite |
+| [Bots](bots.md) | Connect and disconnect a bot, find its chats, choose the default campaign, change the description and avatar |
+| [Campaigns, screens & media](campaigns.md) | Create a campaign and get its deep link, pause it, build screens, upload media, turn on audience protection |
+| [Broadcasts](broadcasts.md) | Configure triggered messages, create and start a manual broadcast |
+| [CRM: teams & operators](crm.md) | Manage teams, operators, templates and events, view CRM statistics |
+| [Leads, journal & stats](leads-stats.md) | Get leads, the join and leave journal, reports and the postback log, export CSV |
+| [Transfer](transfer.md) | Transfer a bot or campaign to another account, move a campaign to another bot of yours |
+| [Tariffs & billing](billing.md) | Compare plans, create, check and cancel a payment, get the payment history |

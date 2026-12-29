@@ -30,7 +30,7 @@ writes calls with the right endpoints, parameters and error handling instead of 
 | **Broadcasts** | triggered follow-ups per lead status; manual bulk broadcasts: create, start, pause, resume, cancel |
 | **CRM: teams and operators** | teams, operators, canned replies, custom events, CRM statistics, dialog oversight |
 | **Leads, journal, stats** | leads and per-status counts, chat activity journal, summary and grouped statistics, CSV exports, the postback log and a test send |
-| **Transfer** | hand a bot with its campaigns, or a single campaign, over to another account |
+| **Transfer** | hand a bot with its campaigns, or a single campaign, over to another account; move a campaign to another bot of yours |
 | **Tariffs and billing** | tariffs, payments (start, resume, cancel, check), payment history |
 
 ## Install
