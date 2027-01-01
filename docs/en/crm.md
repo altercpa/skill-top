@@ -3,7 +3,8 @@
 The account owner's methods for the CRM: turn it on for a bot, set up operator teams and give them
 sign-in links, manage reply templates and custom events, view statistics and reassign dialogs. The
 operators themselves work at crm.altercpa.top; you can't message subscribers through this API. For
-how it all works in the web dashboard, see the [CRM section](https://docs.altercpa.top/en/crm/).
+how it all works in the web dashboard, see the [CRM section](https://docs.altercpa.top/en/crm/). Operators that answer by
+themselves have [their own page](ai.md).
 
 <a id="recipe"></a>
 
@@ -315,11 +316,14 @@ token: it is shown once, on creation or [reset](#crm-operator-reset).
 
 | Field | Meaning |
 |---|---|
+| `type` | `0` human operator, `1` [AI operator](ai.md) |
 | `team` | Team ID, `0` means no team |
 | `status` | `0` active, `1` disabled |
 | `lead` | Team-lead: reassigns their team's dialogs and sees its statistics |
 | `manage` | Team-admin: a team-lead who also manages the operators of their team |
 | `seen` | When the operator was last online |
+| `ai` of an operator | AI operators only: `state` is the [state](ai.md#states), `error` is key trouble, `flags` are the [topics found](ai.md#flags) |
+| `ai` of the response | Whether AI operators are available to the account |
 | `seats.used` | How many operators are active |
 | `seats.cap` | How many seats the plan gives. After a move to a smaller plan `used` may be higher |
 
@@ -331,6 +335,7 @@ No parameters.
   "operators": [
     {
       "id": 11,
+      "type": 0,
       "name": "Anna",
       "login": "anna",
       "team": 3,
@@ -341,7 +346,8 @@ No parameters.
       "created": 1718900000
     }
   ],
-  "seats": { "used": 1, "cap": 15 }
+  "seats": { "used": 1, "cap": 15 },
+  "ai": true
 }
 ```
 
@@ -358,7 +364,8 @@ No parameters.
 `POST /api/crm/operator.json`
 
 Creates an operator or changes their name, login, team and role. An edit replaces all of these
-fields: if you don't send `team`, the operator is left without a team.
+fields: if you don't send `team`, the operator is left without a team. For an AI operator this method
+and the [access reset](#crm-operator-reset) return `access`: it is set up [separately](ai.md#crm-ai-operator).
 
 **On creation** the response contains a `token` of 64 characters. It is shown only now, and the
 sign-in link is built from it: `https://crm.altercpa.top/#oplogin={token}`. The link is reusable and
@@ -834,6 +841,9 @@ not contain message texts.
       "username": "ivan",
       "operator": 11,
       "operator_name": "Anna",
+      "ai": 0,
+      "ai_name": "",
+      "ai_state": 0,
       "unread": 2,
       "pending": 1,
       "last_id": 9870,
@@ -851,11 +861,15 @@ not contain message texts.
 | `subscriber` | The subscriber's Telegram ID |
 | `lead` | Lead ID, `0` if the dialog is not linked to a lead |
 | `operator`, `operator_name` | Who claimed the dialog; `0` and an empty string mean nobody |
+| `ai`, `ai_name` | The dialog's AI operator; `0` and an empty string mean none |
+| `ai_state` | `0` no AI, `1` the AI holds the dialog, `2` the AI passed it to people, `3` the AI is detached from it |
 | `unread` | Unread messages from the subscriber |
 | `pending` | `1` if the dialog is awaiting a reply |
 | `last_id` | ID of the last message, `0` if there are no messages yet |
 | `last_in`, `last_out` | Time of the subscriber's last message and of the last operator reply |
 | `created` | When the dialog started |
+
+The `pending` and `unclaimed` filters leave out dialogs held by the AI alone.
 
 While `more` is `true`, request the next page. Both parameters are needed because dialogs without
 messages share the same `last_id`, `0`, and with `before` alone some of them would be lost:
@@ -881,7 +895,7 @@ curl -H "Authorization: Bearer 3f9a1c…b07e" \
 Hands a dialog to an operator or returns it to the shared queue, even if it is pinned to someone else.
 Operators see the change immediately, and a system note appears in the conversation.
 
-The operator must be active, and their team must work with this dialog's bot and have the `reply`
+The operator must be human and active, and their team must work with this dialog's bot and have the `reply`
 permission.
 
 | Parameter | Required | Description |

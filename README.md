@@ -29,6 +29,7 @@ writes calls with the right endpoints, parameters and error handling instead of 
 | **Campaigns, screens, media** | campaign CRUD, deep links, pause and resume, tracker flows, welcome screens with buttons, media upload, the anti-spam guard, group cleanup, pre-flight checks of broken campaigns |
 | **Broadcasts** | triggered follow-ups per lead status; manual bulk broadcasts: create, start, pause, resume, cancel |
 | **CRM: teams and operators** | teams, operators, canned replies, custom events, CRM statistics, dialog oversight |
+| **AI operators** | set up an operator that answers subscribers by itself: instructions in steps, provider key, knowledge base, turning it on and off |
 | **Leads, journal, stats** | leads and per-status counts, chat activity journal, summary and grouped statistics, CSV exports, the postback log and a test send |
 | **Transfer** | hand a bot with its campaigns, or a single campaign, over to another account; move a campaign to another bot of yours |
 | **Tariffs and billing** | tariffs, payments (start, resume, cancel, check), payment history |
@@ -74,7 +75,7 @@ https://my.altercpa.top/api/{area}/{func}.json?id={key}
 ```
 
 Calls that take their own `id` parameter (such as `camp/get`) send the key as `Authorization: Bearer {user_api}`
-instead. A few paths differ — CRM calls have three segments, `pay/resume`, `pay/cancel` and `pay/check` have no `.json` — and `SKILL.md` lists them all.
+instead. A few paths differ — CRM calls have three or more segments, `pay/resume`, `pay/cancel` and `pay/check` have no `.json` — and `SKILL.md` lists them all.
 
 ## Update
 

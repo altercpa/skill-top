@@ -51,7 +51,8 @@ message but within about 15 minutes; `queued: 0` tells you earlier that sending 
 - **Time** is in Unix seconds, `0` means not set.
 - **Opt-out.** Every message gets a **🚫 Unsubscribe** button. Anyone who taps it, sends the bot
   `unsubscribe` or blocks the bot gets no more broadcasts from that bot in any campaign: they are
-  not counted in `total` or `remaining`.
+  not counted in `total` or `remaining`. Only they can undo it, by sending the bot `subscribe` or
+  `resubscribe`.
 - **Macros** work in the text and in the button link, except `{status}`, which comes out empty.
   See the [macro reference](https://docs.altercpa.top/en/trackers/#macro-reference) for the list.
 - **The button link** starts with `https://`, `http://`, `tg://`, `t.me/`, `telegram.me/` or
@@ -154,6 +155,7 @@ switch to the **Under review** status.
 | `access` | The campaign is not yours or is deleted |
 | `held` | The campaign is under review, so a block can't be enabled |
 | `long` | Enabling a block whose text is over the limit (4096 characters, 1024 with media) |
+| `markup` | Enabling a block whose text has an unclosed `*`, `_`, `` ` `` or `[` |
 | `db` | Temporary error, retry the request |
 
 ---
@@ -164,8 +166,9 @@ switch to the **Under review** status.
 
 `POST /api/camp/btest.json`
 
-Sends you a preview of the **saved** block in the service bot: the text and the button, without the
-media and the opt-out button. Macros in the text stay as written; in the link they are replaced with
+The campaign's bot sends you the **saved** block the way a lead gets it: with the media, the buttons and
+sample macro values. No counter or daily limit changes. The bot can write to you only if you have opened it
+and pressed Start; a plain Start, without a campaign link, creates no lead. The opt-out button of a test does
 nothing.
 
 | Parameter | Required | Description |
@@ -174,7 +177,7 @@ nothing.
 | `status` | ✓ | Lead status `0`–`4` |
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "bot": "my_bot" }
 ```
 
 | Error | Meaning |
@@ -182,6 +185,14 @@ nothing.
 | `func` | `id` is not set, `status` is not set or not `0`–`4` |
 | `access` | The campaign is not yours or is deleted |
 | `busy` | More than 10 previews per minute (the limit is shared with [`broadcast/test`](#broadcast-test)) |
+| `nostart` | You have not opened the bot yet; the answer carries its username: `"bot": "my_bot"` |
+| `nobot` | No active bot can send the test |
+| `held` | The campaign is under review |
+| `empty` | Nothing to send: no text and no media, or the block was never saved |
+| `long` | The text is over Telegram's limit |
+| `button` | Telegram refused the button URL |
+| `media` | The media file is not available |
+| `tg` | Telegram did not accept the message, try later |
 | `db` | Temporary error, retry the request |
 
 ---
@@ -214,7 +225,7 @@ and `total` is a stored value: for drafts, running and paused broadcasts it is r
       "button": "Claim", "link": "https://example.com/back?click={click}",
       "total": 1240, "remaining": 0,
       "queued": 440, "sent": 800, "failed": 0,
-      "started": 1717500000, "created": 1717490000
+      "started": 1717500000, "start_at": 0, "created": 1717490000
     }
   ]
 }
@@ -222,7 +233,7 @@ and `total` is a stored value: for drafts, running and paused broadcasts it is r
 
 | Field | Meaning |
 |---|---|
-| `status` | `0` draft, `1` running, `2` done, `3` cancelled, `4` paused |
+| `status` | `0` draft, `1` running, `2` done, `3` cancelled, `4` paused, `5` scheduled |
 | `statuses` | [Lead status mask](#rules): `24` = Cancel + Trash |
 | `campaigns` | IDs of the selected campaigns; `[]` means all your campaigns |
 | `created_from` / `created_to` | Bounds of the lead creation time, inclusive |
@@ -232,6 +243,7 @@ and `total` is a stored value: for drafts, running and paused broadcasts it is r
 | `queued` | Messages waiting to be sent |
 | `sent` / `failed` | Sent / not delivered over all starts, until a [reset](#broadcast-reset) |
 | `started` | Time of the first start |
+| `start_at` | For a scheduled broadcast, when it starts. In any other status, the time of a scheduled start that did not happen; `0` if there was none |
 | `created` | When the broadcast was created |
 
 | Error | Meaning |
@@ -296,7 +308,7 @@ the messages waiting to be sent. For a running broadcast `remaining` is `0`, so 
     "button": "Claim", "link": "https://example.com/back?click={click}",
     "total": 1300, "remaining": 60,
     "queued": 0, "sent": 1240, "failed": 0,
-    "started": 1717500000, "created": 1717490000
+    "started": 1717500000, "start_at": 0, "created": 1717490000
   }
 }
 ```
@@ -375,6 +387,7 @@ The API does not reject an empty broadcast, but every send of it will fail: set 
 
 | Error | Meaning |
 |---|---|
+| `markup` | The broadcast is scheduled and the text has an unclosed `*`, `_`, `` ` `` or `[` |
 | `func` | `id` is not set, the link is invalid, the media is not yours, or the campaign list can't be read |
 | `media` | The new file no longer exists: upload it again |
 | `long` | `text` is over the limit (4096 characters, 1024 with media); nothing was saved |
@@ -395,19 +408,26 @@ Sends the message to all matching leads this broadcast has **not reached yet** a
 (**Top up** in the web dashboard) goes only to the remaining and new leads; to message everyone again,
 call [`reset`](#broadcast-reset) first.
 
-You can start a draft, done or cancelled broadcast. People who opted out of the bot's broadcasts
+You can start a draft, done, cancelled or scheduled broadcast. People who opted out of the bot's broadcasts
 and leads of campaigns under review are skipped.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Broadcast ID |
+| `start_at` | | When to start (unix, at most a year ahead). Without it or with `0`, at once |
+
+With `start_at` the broadcast gets status `5` and starts by itself within a minute after that time. Calling again
+with another `start_at` moves the start, [`cancel`](#broadcast-cancel) removes it. The audience is picked at the start.
+A scheduled start needs a live plan at that moment: the API [grace period](authentication.md#errors) does not
+count here. If the subscription has ended by then, there is nobody to send to, or the service is more than an hour late,
+the broadcast does not start: its status goes back to `0` (or to `3` if it has run before), and `start_at` keeps the missed time.
 
 ```json
 { "status": "ok", "queued": 60 }
 ```
 
-`queued` arrives as a **top-level field**: the number of messages queued for sending. `0` means
-the broadcast did not start, usually because no new lead matched the filters. Check the current
+`queued` arrives as a **top-level field**: the number of messages queued for sending. `0` is
+returned when the start is scheduled; without `start_at` it means the broadcast did not start, usually because no new lead matched the filters. Check the current
 status in [`broadcast/get`](#broadcast-get).
 
 | Error | Meaning |
@@ -415,6 +435,8 @@ status in [`broadcast/get`](#broadcast-get).
 | `func` | `id` is not set |
 | `broadcasts` | Your plan does not include the broadcasts feature |
 | `state` | The broadcast is already running or paused; or it was edited while starting, in which case repeat the call |
+| `time` | `start_at` is not a number, is in the past or more than a year ahead; two different values were sent, or the request body cannot be read |
+| `markup` | The text has an unclosed `*`, `_`, `` ` `` or `[` |
 | `access` | The broadcast is not yours |
 | `db` | Temporary error, retry the request |
 
@@ -467,6 +489,7 @@ is checked again, and a broadcast that doesn't pass is cancelled, although the r
 |---|---|
 | `func` | `id` is not set |
 | `state` | The broadcast is not `paused` or not yours |
+| `markup` | The text has an unclosed `*`, `_`, `` ` `` or `[` |
 | `db` | Temporary error, retry the request |
 
 ---
@@ -504,7 +527,8 @@ already got the message. Cancel a running or paused broadcast first.
 `POST /api/broadcast/cancel.json`
 
 `running`/`paused → cancelled`: unsent messages are deleted. The broadcast remembers who already got
-the message, so a new [`start`](#broadcast-start) reaches only the rest.
+the message, so a new [`start`](#broadcast-start) reaches only the rest. A scheduled one only loses
+its time: it goes back to `draft`, or to `cancelled` if it has run before.
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -517,7 +541,7 @@ the message, so a new [`start`](#broadcast-start) reaches only the rest.
 | Error | Meaning |
 |---|---|
 | `func` | `id` is not set |
-| `state` | The broadcast is not `running`/`paused` or not yours |
+| `state` | The broadcast is not `running`/`paused`/`scheduled` or not yours |
 | `db` | Temporary error, retry the request |
 
 ---
@@ -553,16 +577,18 @@ broadcast also deletes its unsent messages.
 
 `POST /api/broadcast/test.json`
 
-Sends you a preview of the **saved** message in the service bot: the text and the button, without
-the media and the opt-out button. Macros in the text stay as written; in the link they are replaced
-with nothing. The broadcasts feature is not needed.
+The bot of one of the broadcast's campaigns sends you the **saved** message the way a lead gets it: with the
+media, the buttons and sample macro values. It is the first of those bots that you have opened (up to five are
+asked). No counter, reach or daily limit changes. A bot can write to you only if you pressed Start in it; a plain
+Start, without a campaign link, creates no lead. The opt-out button of a test does nothing. The broadcasts
+feature is not needed.
 
 | Parameter | Required | Description |
 |---|---|---|
 | `id` | ✓ | Broadcast ID |
 
 ```json
-{ "status": "ok" }
+{ "status": "ok", "bot": "my_bot" }
 ```
 
 | Error | Meaning |
@@ -570,6 +596,14 @@ with nothing. The broadcasts feature is not needed.
 | `func` | `id` is not set |
 | `access` | The broadcast is not yours |
 | `busy` | More than 10 previews per minute (the limit is shared with [`camp/btest`](#camp-btest)) |
+| `nostart` | You have not opened the bot yet; the answer carries its username: `"bot": "my_bot"` |
+| `nobot` | No active bot can send the test |
+| `held` | The campaign is under review |
+| `empty` | Nothing to send: no text and no media, or the block was never saved |
+| `long` | The text is over Telegram's limit |
+| `button` | Telegram refused the button URL |
+| `media` | The media file is not available |
+| `tg` | Telegram did not accept the message, try later |
 | `db` | Temporary error, retry the request |
 
 ---
@@ -588,6 +622,8 @@ with nothing. The broadcasts feature is not needed.
 | `media` | The file no longer exists: upload it again |
 | `func` | A required parameter is missing or invalid (or the link is invalid / the media is not yours) |
 | `long` | The text is over Telegram's limit (4096 characters, 1024 with media) |
+| `time` | Invalid time of a delayed start |
+| `markup` | The text has an unclosed formatting character: start, resume and enabling a block are refused |
 | `busy` | More than 10 previews per minute |
 | `unpaid` | The subscription is inactive |
 | `db` | Temporary error, retry the request |

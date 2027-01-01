@@ -1,6 +1,6 @@
 ---
 name: altercpa-top-api
-description: "AlterCPA TOP is a Telegram join-tracking service (bots, campaigns, postbacks to trackers). Use this skill for the TOP user API (my.altercpa.top/api) - bots, campaigns, welcome screens and media, campaign checks, broadcasts, CRM teams and operators, leads export, stats, transfer, billing, API key, global postbacks, postback log and test."
+description: "AlterCPA TOP is a Telegram join-tracking service (bots, campaigns, postbacks to trackers). Use this skill for the TOP user API (my.altercpa.top/api) - bots, campaigns, welcome screens and media, campaign checks, broadcasts, CRM teams and operators, AI operators (steps, provider keys, knowledge base), leads export, stats, transfer, billing, API key, global postbacks, postback log and test."
 ---
 
 # AlterCPA TOP API
@@ -41,7 +41,7 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | GET camp/checks | Warnings about active and paused campaigns that look broken (bot, chat, welcome, postback) |
 | POST camp/{add,edit,del,pause,mode,cas,flow,flowsync,clean} | Create (`bot`,`chat`) / edit / soft-delete / pause (`pause=1`) or resume / welcome mode `0` classic `1` screens / anti-spam guard / create flow / restore it / start cleanup |
 | GET,POST camp/broadcast | Triggered blocks / save one (also in broadcasts.md) |
-| POST camp/btest | Preview a block to yourself |
+| POST camp/btest | Send a saved block to yourself through the campaign's bot |
 | GET screen/list | Screens with buttons (`camp`) |
 | POST screen/{add,edit,copy,del,reorder,test} | Add / edit / duplicate / delete / order / preview |
 | POST button/{add,edit,del,reorder} | Add / replace / delete / order |
@@ -57,6 +57,14 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
 | POST crm/{team/bots,team/sets,operator/status,operator/reset} | Replace bot allowlist / shared template sets / enable `0` or disable `1` operator / new sign-in token |
 | GET crm/{stats,dialog/list} | Stats / open dialogs (`before`+`before_id`,`filter`,`bot`) |
 | POST crm/dialog/assign | Reassign / return to pool (`dialog`,`operator`) |
+| **ai.md** |
+| GET crm/ai/operator | One AI operator (`operator`): settings, `mod` check state, steps, usage, options |
+| POST crm/ai/operator | Create (`name`,`team`) / save all settings (`operator` + every field) |
+| POST crm/ai/{provider,test} | Save or clear (`type=0`) a provider key in `slot` 1 or 2 / test one without saving |
+| POST crm/ai/{step,step/del} | Add (`step=0`) or edit a step / delete (not the first) |
+| GET crm/ai/article/{list,get} | Knowledge base (`operator`) / one article with text (`id`) |
+| POST crm/ai/article, crm/ai/article/{import,check,del} | Add or edit / import a page by `url` as a draft / repeat a failed check / delete |
+| POST crm/operator/{status,del} | Enable `0` or disable `1` an AI operator (`status` required) / delete it |
 | **leads-stats.md** |
 | GET leads/{list,summary,export.csv} | Leads / counts per status / CSV |
 | GET journal/{list,list.csv} | Join/leave journal (`bot`,`chat`) / CSV |
@@ -106,10 +114,29 @@ Per call: `references/<page>.md`. `{a,b}` expands to calls; purposes follow the 
   bot works) and no free plan (`tariff/buy`). On `transfer/bot` it is about the recipient: under review or blocked.
 - Id lists (`campaigns`, `order`): comma-separated string or JSON array. Empty `campaigns` in `broadcast/edit` = all.
 - Broadcasts: `start` tops up unreached leads only; `reset` re-sends to all; cancel a running one before delete.
+  `start` with `start_at` (unix, up to a year ahead) schedules it instead (status `5`).
 - Billing: `tariff` is the numeric id; a free plan is refused (`active`) while a paid one has over 5 days; `uid` = `pay_id`.
+- AI operators (`crm/ai/*` POST): JSON body only, real types (`5`, not `"5"`), every settings or step field required, else
+  `func`; read first, then send it all back (`limits.dialog`/`limits.day` are saved as `limit_dialog`/`limit_day`).
+  Order: create, save with `bots`, save the primary key, poll `mod.state` until `1`, enable. `state` is always `off` while
+  disabled, so poll `mod`, not `state`. `mod.error` not 0: save the primary key again (`api_key` may be omitted).
+- Changing AI instructions pauses a running AI operator until they are checked; changing permissions does not. An imported page ends as
+  `draft`: show the text to the user, then save it with `crm/ai/article`. Poll every 5 s (`check: retry` every 30 s).
+- AI provider keys: only in the body field `api_key`, never in the URL, and never echo them; ask the user before replacing or
+  clearing one. `test` reports a provider refusal in `result`, not as an error. z.ai level `0` is free and weak: it often
+  refuses and can repeat its instructions.
+- AI errors: `ai_ready` no key or bot, `ai_checking`, `ai_blocked` instructions not passed, `ai_bots` bot outside the team,
+  `ai_first`, `dup` step code, `ai_key`, `ai_badkey`, `ai_slot`, `ai_on`, `nokey`, `empty`, `long`, `url`; `limit` = 50 AI operators per
+  account, 20 steps, 50 articles, 3 imports at a time, or no free seat.
+- A key can't read messages or return a dialog to the AI (a human operator does that in the CRM). It detaches the AI from one
+  dialog only by `crm/dialog/assign` to a human operator of another team (the same team or `operator=0` keeps the AI);
+  disabling the AI operator detaches it from all of them.
 - `cr` is 0-1 in `stats/*`, a percent in `camp/flowstats`. CSV calls return `text/csv`, not JSON; text cells that could
   run as a spreadsheet formula get a leading `'`.
-- `busy` = rate limit: media and bot photo uploads 20/h. Per minute: previews 10 (`screen/test`; `camp/btest` with
+- `camp/btest` and `broadcast/test` answer `{bot}`: the bot that sent. `nostart` (with `bot`) = the owner must open
+  that bot and press Start, then repeat; `markup` = unclosed `*` `_` `` ` `` `[` (start, resume, enabling a block,
+  editing a scheduled broadcast)
+- `busy` = rate limit: media and bot photo uploads 20/h, AI page imports 30/h. Per minute: AI key saves and tests 10; previews and test sends 10 (`screen/test`; `camp/btest` with
   `broadcast/test`); transfer camp/move 10; postback test 5; tracker connect 15; bot connect, bot profile save, campaign create, cleanup
   start, invoices, payment cancel, transfer targets 20; bot profile read, flow create/resync/stats, camp checks 30; stats and payment
   check 60.

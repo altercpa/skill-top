@@ -60,6 +60,7 @@ can also be passed as the parameter `?id=42-3f9a1c…b07e`, but that name clashe
 | [Campaigns, screens & media](campaigns.md) | Create a campaign and get its deep link, pause it, build screens, upload media, turn on audience protection |
 | [Broadcasts](broadcasts.md) | Configure triggered messages, create and start a manual broadcast |
 | [CRM: teams & operators](crm.md) | Manage teams, operators, templates and events, view CRM statistics |
+| [AI operators](ai.md) | Create an AI operator, set its steps and provider key, fill the knowledge base, turn it on and off |
 | [Leads, journal & stats](leads-stats.md) | Get leads, the join and leave journal, reports and the postback log, export CSV |
 | [Transfer](transfer.md) | Transfer a bot or campaign to another account, move a campaign to another bot of yours |
 | [Tariffs & billing](billing.md) | Compare plans, create, check and cancel a payment, get the payment history |
